@@ -95,9 +95,11 @@ export function calculateInvoiceLinePricing(
 
   const manualFreeCartons =
     unitType === "carton" ? toNonNegativeInteger(input.manualFreeCartons) : 0;
-  const autoFreeCartons = unitType === "carton" ? toNonNegativeInteger(input.autoFreeCartons) : 0;
-  const freeCartonsTotal =
-    unitType === "carton" ? manualFreeCartons + autoFreeCartons : 0;
+  // A loose line of a product with no cartons can get free packs from a
+  // scheme. There one "carton" is one pack (containersPerCarton is 1).
+  const autoFreeCartons = toNonNegativeInteger(input.autoFreeCartons);
+  const freeCartonsTotal = manualFreeCartons + autoFreeCartons;
+  const freeLooseUnits = unitType === "units" ? autoFreeCartons * containersPerCarton : 0;
 
   if (invoiceMode === "distributor" && unitType === "carton") {
     // Additive model for distributor carton lines:
@@ -149,22 +151,25 @@ export function calculateInvoiceLinePricing(
   const chargedCartons = unitType === "carton" ? Math.max(0, orderedCartons - freeCartonsTotal) : 0;
   const chargedUnits =
     unitType === "carton" ? chargedCartons * containersPerCarton : orderedUnits;
+  // Free loose packs ship on top of the ordered packs and are not billed.
   const dispatchedUnits =
     unitType === "carton"
       ? orderedCartons * containersPerCarton
-      : orderedUnits;
+      : orderedUnits + freeLooseUnits;
 
   const grossAmount =
     unitType === "carton"
       ? roundMoney(orderedCartons * baseCartonRate)
-      : roundMoney(orderedUnits * baseUnitRate);
+      : roundMoney(dispatchedUnits * baseUnitRate);
   const postMarginAmount =
     unitType === "carton"
       ? roundMoney(orderedCartons * effectiveCartonRate)
-      : roundMoney(orderedUnits * effectiveUnitRate);
+      : roundMoney(dispatchedUnits * effectiveUnitRate);
   const marginDeduction = roundMoney(Math.max(0, grossAmount - postMarginAmount));
   const schemeDeduction =
-    unitType === "carton" ? roundMoney(freeCartonsTotal * effectiveCartonRate) : 0;
+    unitType === "carton"
+      ? roundMoney(freeCartonsTotal * effectiveCartonRate)
+      : roundMoney(freeLooseUnits * effectiveUnitRate);
   const netAmount =
     unitType === "carton"
       ? roundMoney(chargedCartons * effectiveCartonRate)

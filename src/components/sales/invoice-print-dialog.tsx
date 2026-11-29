@@ -185,7 +185,8 @@ export const buildDistributorData = (inv: any): DistributorInvoiceData => {
 
     // Labels are "cartons-loose packs".
     const cartonQtyLabel = `${billedCartons}-${looseUnits}`;
-    const schemeLabel = `${discCartons}-0`;
+    // A loose line's free goods are packs, so they go in the packs part.
+    const schemeLabel = billedCartons > 0 ? `${discCartons}-0` : `0-${discCartons}`;
 
     const grossAmount = roundMoney(billedCartons * cartonRate + looseUnits * (cartonRate / packsPerCarton));
     // What was charged is saved on the line. Free cartons are goods, so the rest is the margin.

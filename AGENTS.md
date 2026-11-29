@@ -17,9 +17,9 @@ bun run db:push      # Push schema directly (prototyping only, never production)
 bun run db:seed:hr   # Seed HR demo data
 bun run db:studio    # Drizzle Studio GUI
 
-# Infrastructure
-docker compose up -d                         # Start PostgreSQL on port 5433
-./scripts/nuke-db.sh                         # Full DB reset (requires Docker, psql)
+# Infrastructure (use Podman, never Docker)
+podman compose up -d                         # Start PostgreSQL on port 5433
+./scripts/nuke-db.sh                         # Full DB reset (requires a container runtime, psql)
 ./scripts/super-admin-bootstrap.sh create    # Bootstrap first super admin
 ```
 
@@ -66,9 +66,13 @@ docker compose up -d                         # Start PostgreSQL on port 5433
 - Tests use a mix of: direct unit tests, property-based tests (fast-check), and **source-code inspection** (reading `.ts` source files to assert patterns in server functions). This is valid — server functions that compose DB queries can't easily be mocked.
 - No test DB is spun up. Tests either inspect source or test pure functions.
 
+## Containers: Podman only
+
+- **Always use Podman for local containers** (`podman`, `podman compose`). Never use Docker or Docker Desktop, and never start the Docker daemon, even when a script or doc says `docker`.
+
 ## Key config facts
 
-- **PostgreSQL port: 5433** (docker-compose.yml), not default 5432.
+- **PostgreSQL port: 5433** (docker-compose.yml, run with `podman compose`), not default 5432.
 - **Drizzle migrations** live at `src/db/migrations/`. Schema: `src/db/schemas/*`. Migration runner reads `.env` via `tsx --env-file=.env`.
 - **`@/` alias** maps to `src/` (tsconfig paths + `vite-tsconfig-paths`).
 - **Theme:** next-themes with `defaultTheme: "dark"`. Forced dark mode (no user toggle).

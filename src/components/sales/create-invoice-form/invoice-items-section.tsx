@@ -30,6 +30,8 @@ import {
 } from "./utils";
 import {
     getApplicableDistributorFreeCartons,
+    getDistributorRuleQuantity,
+    isLooseOnlyRecipe,
     selectApplicableDistributorDiscountRule,
 } from "@/lib/sales/distributor-discount-rules";
 
@@ -71,7 +73,9 @@ function getReservedUnitsForRecipe(
             return sum + Math.max(0, Number(currentItem.numberOfCartons || 0) + autoFreeCartons + manualFreeCartons) * unitsPerCarton;
         }
 
-        return sum + (currentItem.numberOfUnits || 0);
+        const recipeRules = discountRuleMap.get(currentItem.recipeId) ?? [];
+        const freeLoosePacks = getAutoDiscountCartons(currentItem, recipeRules, stock);
+        return sum + (currentItem.numberOfUnits || 0) + freeLoosePacks;
     }, 0);
 }
 
@@ -97,19 +101,26 @@ function getReservedCartonsForRecipe(
     }, 0);
 }
 
-function getAutoDiscountCartons(item: ItemFormValue, rules: any[]) {
-    if (item.unitType !== "carton" || !item.recipeId) return 0;
-
-    if (!rules.length) {
-        return 0;
-    }
+// Free cartons from a scheme, or free packs on a loose line of a product with no cartons.
+function getAutoDiscountCartons(item: ItemFormValue, rules: any[], stock?: StockItem | null) {
+    const ruleQuantity = getRuleQuantityForItem(item, stock);
+    if (ruleQuantity <= 0 || !item.recipeId || !rules.length) return 0;
 
     return getApplicableDistributorFreeCartons({
         rules,
         recipeId: item.recipeId,
-        numberOfCartons: item.numberOfCartons || 0,
+        numberOfCartons: ruleQuantity,
         manualFreeCartons: item.discountCartons || 0,
     }).freeCartons;
+}
+
+function getRuleQuantityForItem(item: ItemFormValue, stock?: StockItem | null) {
+    return getDistributorRuleQuantity({
+        unitType: item.unitType,
+        numberOfCartons: item.numberOfCartons,
+        numberOfUnits: item.numberOfUnits,
+        looseOnly: Boolean(stock) && isLooseOnlyRecipe(stock?.recipe?.containersPerCarton),
+    });
 }
 
 export const InvoiceItemsSection = ({
@@ -286,16 +297,16 @@ export const InvoiceItemsSection = ({
                             ? selectApplicableDistributorDiscountRule(
                                 recipeRules,
                                 item.recipeId,
-                                item.numberOfCartons || 0,
+                                getRuleQuantityForItem(item, stock),
                             )
                             : null;
-                        const autoFreeCartons = getAutoDiscountCartons(item, recipeRules);
+                        const autoFreeCartons = getAutoDiscountCartons(item, recipeRules, stock);
                         const maxManualFreeCartons = Math.max(0, item.numberOfCartons || 0);
                         const manualFreeCartons = Math.max(0, Math.min(item.discountCartons || 0, maxManualFreeCartons));
                         const totalFreeCartons = manualFreeCartons + autoFreeCartons;
                         const requestedU = item.unitType === "carton"
                             ? ((item.numberOfCartons || 0) + totalFreeCartons) * eCPP
-                            : (item.numberOfUnits || 0);
+                            : (item.numberOfUnits || 0) + autoFreeCartons;
                         const pricingBreakdown = getLinePricingBreakdown(
                             { ...item, discountCartons: manualFreeCartons },
                             recipeDefault,

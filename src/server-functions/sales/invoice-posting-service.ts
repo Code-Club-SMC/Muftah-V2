@@ -17,7 +17,11 @@ import { stockReconciliationIssues } from "@/db/schemas/offline-sales-schema";
 import { cartons } from "@/db/schemas/manufacturing-schema";
 import type { CreateInvoiceInput } from "@/db/zod_schemas";
 import { GENERAL_RECIPE_RATE_ENTITY_ID } from "@/lib/sales/entity-recipe-rate-config";
-import { getApplicableDistributorFreeCartons } from "@/lib/sales/distributor-discount-rules";
+import {
+  getApplicableDistributorFreeCartons,
+  getDistributorRuleQuantity,
+  isLooseOnlyRecipe,
+} from "@/lib/sales/distributor-discount-rules";
 import { effectiveCPP, ratePerPack } from "@/lib/sales/effective-cpp";
 import {
   calculateInvoiceLinePricing,
@@ -767,17 +771,21 @@ export async function postInvoice(
     let discountFreeCartons = 0;
     let matchedDiscountRuleId: string | null = null;
 
-    if (
-      item.unitType === "carton" &&
-      input.pricingPolicy === "signed_snapshot"
-    ) {
+    const ruleQuantity = getDistributorRuleQuantity({
+      unitType: item.unitType,
+      numberOfCartons: item.numberOfCartons,
+      numberOfUnits: item.numberOfUnits,
+      looseOnly: isLooseOnlyRecipe(stock.recipe.containersPerCarton),
+    });
+
+    if (input.pricingPolicy === "signed_snapshot") {
       discountFreeCartons = Math.max(0, signedLine?.freeCartons ?? 0);
-    } else if (item.unitType === "carton") {
+    } else if (ruleQuantity > 0) {
       const recipeRules = discountRulesByRecipe.get(item.recipeId) || [];
       const ruleResolution = getApplicableDistributorFreeCartons({
         rules: recipeRules,
         recipeId: item.recipeId,
-        numberOfCartons: item.numberOfCartons,
+        numberOfCartons: ruleQuantity,
         manualFreeCartons: manualDiscountCartons,
       });
       matchedDiscountRuleId = ruleResolution.ruleId;

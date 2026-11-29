@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { isLooseOnlyRecipe } from "@/lib/sales/distributor-discount-rules";
 import { Suspense, useState, useMemo, useEffect } from "react";
 import { GenericLoader } from "@/components/custom/generic-loader";
 import { Separator } from "@/components/ui/separator";
@@ -247,7 +248,7 @@ function DiscountTab() {
               <TableHead className="text-[11px]">Distributor</TableHead>
               <TableHead className="text-[11px]">Item / Recipe</TableHead>
               <TableHead className="text-[11px] text-right">Buy Qty</TableHead>
-              <TableHead className="text-[11px] text-right">Free Units</TableHead>
+              <TableHead className="text-[11px] text-right">Free Qty</TableHead>
               <TableHead className="text-[11px]">Status</TableHead>
               <TableHead className="text-[11px]">Timeline / Effective</TableHead>
               <TableHead className="text-[11px] text-right w-[120px]">Actions</TableHead>
@@ -276,8 +277,8 @@ function DiscountTab() {
                   <TableRow key={r.id} className={isArchived ? "bg-muted/20 text-muted-foreground" : undefined}>
                     <TableCell className="text-sm font-medium">{r.customer?.name || "N/A"}</TableCell>
                     <TableCell className="text-sm">{r.recipe?.name || "All Items"}</TableCell>
-                    <TableCell className="text-sm text-right tabular-nums font-semibold">{r.quantityThreshold} cartons</TableCell>
-                    <TableCell className="text-sm text-right tabular-nums text-emerald-600 font-semibold">{r.freeUnits} units</TableCell>
+                    <TableCell className="text-sm text-right tabular-nums font-semibold">{r.quantityThreshold} {ruleUnitLabel(r.recipe)}</TableCell>
+                    <TableCell className="text-sm text-right tabular-nums text-emerald-600 font-semibold">{r.freeUnits} {ruleUnitLabel(r.recipe)}</TableCell>
                     <TableCell>
                       {isArchived ? (
                         <Badge variant="outline" className="text-[10px] bg-muted/50 text-muted-foreground border-muted-foreground/30">
@@ -382,6 +383,46 @@ function DiscountTab() {
   );
 }
 
+/** Rules count cartons, or packs for a product that has no cartons. */
+function ruleUnitLabel(recipe?: { containersPerCarton?: number | string | null } | null) {
+  return recipe && isLooseOnlyRecipe(recipe.containersPerCarton) ? "packs" : "cartons";
+}
+
+function RuleQuantityFields({
+  unit,
+  quantityThreshold,
+  freeUnits,
+  onChange,
+}: {
+  unit: string;
+  quantityThreshold: string;
+  freeUnits: string;
+  onChange: (patch: { quantityThreshold?: string; freeUnits?: string }) => void;
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <div className="space-y-1.5">
+        <Label>Buy Qty ({unit})</Label>
+        <Input
+          type="number"
+          min="1"
+          value={quantityThreshold}
+          onChange={(e) => onChange({ quantityThreshold: e.target.value })}
+        />
+      </div>
+      <div className="space-y-1.5">
+        <Label>Free Qty ({unit})</Label>
+        <Input
+          type="number"
+          min="1"
+          value={freeUnits}
+          onChange={(e) => onChange({ freeUnits: e.target.value })}
+        />
+      </div>
+    </div>
+  );
+}
+
 function RuleHistoryDialog({
   customerId,
   recipeId,
@@ -457,8 +498,8 @@ function RuleHistoryDialog({
                       </div>
 
                       <div className="text-sm font-medium pt-1">
-                        Buy <span className="font-bold text-foreground">{h.quantityThreshold} cartons</span> → Get{" "}
-                        <span className="font-bold text-emerald-600">{h.freeUnits} free units</span>
+                        Buy <span className="font-bold text-foreground">{h.quantityThreshold} {ruleUnitLabel(h.recipe)}</span> → Get{" "}
+                        <span className="font-bold text-emerald-600">{h.freeUnits} free {ruleUnitLabel(h.recipe)}</span>
                       </div>
 
                       <div className="flex items-center gap-1.5 text-xs text-muted-foreground pt-1">
@@ -544,7 +585,7 @@ function AddDiscountRuleDialog() {
           <div className="space-y-1.5">
             <Label>Distributor</Label>
             <Select value={form.customerId} onValueChange={(v) => setForm((f) => ({ ...f, customerId: v }))}>
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue placeholder="Select distributor" />
               </SelectTrigger>
               <SelectContent>
@@ -559,7 +600,7 @@ function AddDiscountRuleDialog() {
           <div className="space-y-1.5">
             <Label>Item / Recipe</Label>
             <Select value={form.recipeId} onValueChange={(v) => setForm((f) => ({ ...f, recipeId: v }))}>
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue placeholder="Select item" />
               </SelectTrigger>
               <SelectContent>
@@ -571,16 +612,12 @@ function AddDiscountRuleDialog() {
               </SelectContent>
             </Select>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label>Buy Qty (cartons)</Label>
-              <Input type="number" value={form.quantityThreshold} onChange={(e) => setForm((f) => ({ ...f, quantityThreshold: e.target.value }))} />
-            </div>
-            <div className="space-y-1.5">
-              <Label>Free Units</Label>
-              <Input type="number" value={form.freeUnits} onChange={(e) => setForm((f) => ({ ...f, freeUnits: e.target.value }))} />
-            </div>
-          </div>
+          <RuleQuantityFields
+            unit={ruleUnitLabel(recipesList?.find((r: any) => r.id === form.recipeId))}
+            quantityThreshold={form.quantityThreshold}
+            freeUnits={form.freeUnits}
+            onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
+          />
           <Button className="w-full" onClick={handleSubmit} disabled={createMutation.isPending}>
             Create Rule
           </Button>
@@ -675,7 +712,7 @@ function EditDiscountRuleDialog({
           <div className="space-y-1.5">
             <Label>Distributor</Label>
             <Select value={form.customerId} onValueChange={(v) => setForm((f) => ({ ...f, customerId: v }))}>
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue placeholder="Select distributor" />
               </SelectTrigger>
               <SelectContent>
@@ -691,7 +728,7 @@ function EditDiscountRuleDialog({
           <div className="space-y-1.5">
             <Label>Item / Recipe</Label>
             <Select value={form.recipeId} onValueChange={(v) => setForm((f) => ({ ...f, recipeId: v }))}>
-              <SelectTrigger>
+              <SelectTrigger className="w-full">
                 <SelectValue placeholder="Select item" />
               </SelectTrigger>
               <SelectContent>
@@ -704,24 +741,12 @@ function EditDiscountRuleDialog({
             </Select>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label>Buy Qty (cartons)</Label>
-              <Input
-                type="number"
-                value={form.quantityThreshold}
-                onChange={(e) => setForm((f) => ({ ...f, quantityThreshold: e.target.value }))}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label>Free Units</Label>
-              <Input
-                type="number"
-                value={form.freeUnits}
-                onChange={(e) => setForm((f) => ({ ...f, freeUnits: e.target.value }))}
-              />
-            </div>
-          </div>
+          <RuleQuantityFields
+            unit={ruleUnitLabel(recipesList?.find((r: any) => r.id === form.recipeId) ?? rule?.recipe)}
+            quantityThreshold={form.quantityThreshold}
+            freeUnits={form.freeUnits}
+            onChange={(patch) => setForm((f) => ({ ...f, ...patch }))}
+          />
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
@@ -742,13 +767,13 @@ function EditDiscountRuleDialog({
             </div>
           </div>
 
-          <div className="flex items-center justify-between pt-1">
-            <Label className="text-xs">Rule Status</Label>
+          <div className="space-y-1.5">
+            <Label>Rule Status</Label>
             <Select
               value={form.isActive ? "active" : "archived"}
               onValueChange={(v) => setForm((f) => ({ ...f, isActive: v === "active" }))}
             >
-              <SelectTrigger className="w-32 h-8 text-xs">
+              <SelectTrigger className="w-full">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

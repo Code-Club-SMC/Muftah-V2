@@ -170,7 +170,10 @@ export function buildOfflinePrintData(
           itemCode: "",
           itemDescription: productName(item.productCode),
           cartonQty: `${item.cartonQuantity}-${item.looseUnitQuantity}`,
-          schemeCarton: `${item.freeCartons + item.manualFreeCartons}-0`,
+          // A loose-only line's free goods are packs, so they go in the packs part.
+          schemeCarton: item.cartonQuantity > 0
+            ? `${item.freeCartons + item.manualFreeCartons}-0`
+            : `0-${item.freeCartons + item.manualFreeCartons}`,
           cartonRate: item.baseCartonPrice,
           margin: item.marginPercent ?? 0,
           marginAmount: marginAmount(item),

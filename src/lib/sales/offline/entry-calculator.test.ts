@@ -465,6 +465,18 @@ describe("products sold in single packs only", () => {
     expect(sell({}).issues.map((value) => value.code)).toContain("missing_price");
     expect(sell({ cartonQuantity: 1, priceOverride: 4000 }).issues.map((value) => value.code)).toContain("no_cartons");
   });
+  it("gives free packs from a scheme counted in packs", () => {
+    const scheme: OfflineCalcReference = {
+      ...withLoose,
+      discountRules: [{ id: "lr", customerId: "c1", recipeId: "L1", quantityThreshold: 10, freeCartons: 1, effectiveFrom: "2020-01-01T00:00:00.000Z", effectiveTo: null }],
+    };
+    const result = calculateOfflineEntry(
+      direct({ items: [{ productCode: "L1", cartonQuantity: 0, looseUnitQuantity: 20, physicalStockConfirmed: false, priceOverride: 100 }] }),
+      scheme,
+      1,
+    );
+    expect(result.items[0]).toMatchObject({ freeCartons: 2, chargedUnits: 20, dispatchedUnits: 22, lineAmount: 2000 });
+  });
   it("fills a booked order with loose packs", () => {
     expect(bookedOrderItems(withLoose.orders[0], withLoose.products)).toEqual([
       { productCode: "L1", cartonQuantity: 0, looseUnitQuantity: 5, physicalStockConfirmed: false },

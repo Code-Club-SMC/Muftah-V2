@@ -351,7 +351,8 @@ export function calculateOfflineEntry(
             .filter((rule) => rule.customerId === distributor.id)
             .map((rule) => ({ ...rule, ruleType: "free_units", freeUnits: rule.freeCartons, isActive: true })),
           recipeId: product.recipeId,
-          numberOfCartons: cartons,
+          // A product with no cartons earns its scheme on loose packs.
+          numberOfCartons: product.looseOnly ? loose : cartons,
           now: new Date(reference.generatedAt),
         }).freeCartons;
       }

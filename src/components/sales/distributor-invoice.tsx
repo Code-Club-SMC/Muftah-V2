@@ -133,9 +133,16 @@ export const DistributorInvoiceView = ({
         return parseInt(label.split("-")[0], 10) || 0;
     };
 
+    // Loose packs from legacy "N - M" labels; the new "N Cartons (...)" format has none.
+    const parseLooseCount = (label: string): number =>
+        /^(\d+)\s+Cartons/.test(label) ? 0 : parseInt(label.split("-")[1], 10) || 0;
+
     const orderCartons = invoice.items.reduce((a, it) => a + parseCartonCount(it.cartonQty), 0);
     const schemeCartons = invoice.items.reduce((a, it) => a + parseCartonCount(it.schemeCarton), 0);
     const netCartons = orderCartons + schemeCartons;
+    const orderLoose = invoice.items.reduce((a, it) => a + parseLooseCount(it.cartonQty), 0);
+    const schemeLoose = invoice.items.reduce((a, it) => a + parseLooseCount(it.schemeCarton), 0);
+    const netLoose = orderLoose + schemeLoose;
     const invoiceAmt = invoice.invoiceAmount ?? totalNet;
     const grandTotal = invoiceAmt + invoice.previousBalance;
 
@@ -235,7 +242,7 @@ td{padding:3px 6px;font-size:11px;border:1px solid #ccc;vertical-align:middle;}
       ${rows}
       <tr>
         <td class="tot-td" colspan="3"></td>
-        <td class="tot-td tc">${fmtN(orderCartons)} - 0</td>
+        <td class="tot-td tc">${fmtN(orderCartons)} - ${orderLoose}</td>
         <td class="tot-td tc">${schemeTotals}</td>
         <td class="tot-td"></td>
         <td class="tot-td">${fmtD(totalGross)}</td>
@@ -253,9 +260,9 @@ td{padding:3px 6px;font-size:11px;border:1px solid #ccc;vertical-align:middle;}
       <div>${invoice.dispDate}</div>
     </div>
     <div style="flex:1;font-size:11px;line-height:2">
-      <div><span class="lbl">Total Order Cartons</span> : &nbsp;${fmtN(orderCartons)} - 0</div>
-      <div><span class="lbl">Total Scheme Cartons</span> : &nbsp;${fmtN(schemeCartons)} - 0</div>
-      <div><span class="lbl">Net Cartons</span> : &nbsp;${fmtN(netCartons)} - 0</div>
+      <div><span class="lbl">Total Order Cartons</span> : &nbsp;${fmtN(orderCartons)} - ${orderLoose}</div>
+      <div><span class="lbl">Total Scheme Cartons</span> : &nbsp;${fmtN(schemeCartons)} - ${schemeLoose}</div>
+      <div><span class="lbl">Net Cartons</span> : &nbsp;${fmtN(netCartons)} - ${netLoose}</div>
     </div>
     <div class="sum-right" style="padding-left:24px">
       <div><span class="lbl">Freight</span> : &nbsp;${fmtD(invoice.freight)}</div>
@@ -370,7 +377,7 @@ td{padding:3px 6px;font-size:11px;border:1px solid #ccc;vertical-align:middle;}
                         {/* Totals row */}
                         <tr>
                             <td style={totTd} colSpan={3}></td>
-                            <td style={{ ...totTd, textAlign: "center" }}>{fmtN(orderCartons)} - 0</td>
+                            <td style={{ ...totTd, textAlign: "center" }}>{fmtN(orderCartons)} - {orderLoose}</td>
                             <td style={{ ...totTd, textAlign: "center" }}>{schemeTotals}</td>
                             <td style={totTd}></td>
                             <td style={totTd}>{fmtD(totalGross)}</td>
@@ -395,9 +402,9 @@ td{padding:3px 6px;font-size:11px;border:1px solid #ccc;vertical-align:middle;}
 
                     {/* Middle: carton totals */}
                     <div style={{ flex: 1, fontSize: FONT_SZ, lineHeight: 2 }}>
-                        <div><strong>Total Order Cartons</strong> : &nbsp;{fmtN(orderCartons)} - 0</div>
-                        <div><strong>Total Scheme Cartons</strong> : &nbsp;{fmtN(schemeCartons)} - 0</div>
-                        <div><strong>Net Cartons</strong> : &nbsp;{fmtN(netCartons)} - 0</div>
+                        <div><strong>Total Order Cartons</strong> : &nbsp;{fmtN(orderCartons)} - {orderLoose}</div>
+                        <div><strong>Total Scheme Cartons</strong> : &nbsp;{fmtN(schemeCartons)} - {schemeLoose}</div>
+                        <div><strong>Net Cartons</strong> : &nbsp;{fmtN(netCartons)} - {netLoose}</div>
                     </div>
 
                     {/* Right: financial summary */}

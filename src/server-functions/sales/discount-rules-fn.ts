@@ -162,7 +162,7 @@ export const getDiscountRuleHistoryFn = createServerFn()
       where: and(...conditions),
       with: {
         customer: { columns: { id: true, name: true, customerType: true } },
-        recipe: { columns: { id: true, name: true } },
+        recipe: { columns: { id: true, name: true, containersPerCarton: true } },
       },
       orderBy: [desc(discountRules.createdAt), desc(discountRules.effectiveFrom)],
     });
@@ -241,7 +241,7 @@ export const getDiscountRulesFn = createServerFn()
       where: whereClause,
       with: {
         customer: { columns: { id: true, name: true, customerType: true } },
-        recipe: { columns: { id: true, name: true } },
+        recipe: { columns: { id: true, name: true, containersPerCarton: true } },
       },
       orderBy: [desc(discountRules.updatedAt), desc(discountRules.createdAt), desc(discountRules.quantityThreshold)],
     });

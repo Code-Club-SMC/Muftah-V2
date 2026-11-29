@@ -18,7 +18,11 @@ import { getInventoryFn } from "@/server-functions/inventory/get-inventory-fn";
 import { getCartonAvailabilityFn } from "@/server-functions/inventory/get-carton-availability-fn";
 import { useGetDistributorDiscountRules } from "@/hooks/sales/use-discount-rules";
 import { GENERAL_RECIPE_RATE_ENTITY_ID } from "@/lib/sales/entity-recipe-rate-config";
-import { getApplicableDistributorFreeCartons } from "@/lib/sales/distributor-discount-rules";
+import {
+    getApplicableDistributorFreeCartons,
+    getDistributorRuleQuantity,
+    isLooseOnlyRecipe,
+} from "@/lib/sales/distributor-discount-rules";
 import { ratePerPack } from "@/lib/sales/effective-cpp";
 import {
     AlertCircle,
@@ -1067,7 +1071,7 @@ function computeTotal(
     return roundMoney(items.reduce((acc, item) => {
         const stock = findStock(availableStock, item.recipeId);
         const recipeDefault = stock?.recipe?.containersPerCarton || 1;
-        const autoFreeCartons = getAutoDiscountCartons(item, discountRuleMap);
+        const autoFreeCartons = getAutoDiscountCartons(item, discountRuleMap, stock);
         const configuredPricePerPack = recipePriceMap?.get(item.recipeId)?.invoicePricePerPack;
         return acc + getLinePricingBreakdown(
             item,
@@ -1094,7 +1098,7 @@ function computeProfit(
         const recipeDefault = Number(stock?.recipe?.containersPerCarton || item.packsPerCarton || 1);
         const recipePricing = recipePriceMap.get(item.recipeId);
         const unitCostPerPack = getLineUnitCostPerPack(item, stock, recipePricing);
-        const autoFreeCartons = getAutoDiscountCartons(item, discountRuleMap);
+        const autoFreeCartons = getAutoDiscountCartons(item, discountRuleMap, stock);
         return acc + getLinePricingBreakdown(
             item,
             recipeDefault,
@@ -1107,18 +1111,26 @@ function computeProfit(
     }, 0));
 }
 
+// Free cartons from a scheme, or free packs on a loose line of a product with no cartons.
 function getAutoDiscountCartons(
     item: ItemFormValue,
     discountRuleMap?: Map<string, any[]>,
+    stock?: StockItem | null,
 ): number {
-    if (item.unitType !== "carton" || !item.recipeId || !discountRuleMap) {
+    const ruleQuantity = getDistributorRuleQuantity({
+        unitType: item.unitType,
+        numberOfCartons: item.numberOfCartons,
+        numberOfUnits: item.numberOfUnits,
+        looseOnly: Boolean(stock) && isLooseOnlyRecipe(stock?.recipe?.containersPerCarton),
+    });
+    if (ruleQuantity <= 0 || !item.recipeId || !discountRuleMap) {
         return 0;
     }
 
     return getApplicableDistributorFreeCartons({
         rules: discountRuleMap.get(item.recipeId) ?? [],
         recipeId: item.recipeId,
-        numberOfCartons: item.numberOfCartons || 0,
+        numberOfCartons: ruleQuantity,
         manualFreeCartons: item.discountCartons || 0,
     }).freeCartons;
 }

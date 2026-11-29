@@ -98,3 +98,30 @@ export function getApplicableDistributorFreeCartons<
     ruleId: applicableRule.id ?? null,
   };
 }
+
+/** A product with no carton size is sold only as loose packs. */
+export function isLooseOnlyRecipe(
+  containersPerCarton: number | string | null | undefined,
+) {
+  return !(Number(containersPerCarton) > 0);
+}
+
+/**
+ * The quantity a free-unit rule counts on an invoice line: cartons on a carton
+ * line, packs on a loose line of a product that has no cartons. A loose line of
+ * a carton product never earns a scheme.
+ */
+export function getDistributorRuleQuantity({
+  unitType,
+  numberOfCartons,
+  numberOfUnits,
+  looseOnly,
+}: {
+  unitType: string;
+  numberOfCartons?: number | null;
+  numberOfUnits?: number | null;
+  looseOnly: boolean;
+}) {
+  if (unitType === "carton") return Math.max(0, Number(numberOfCartons || 0));
+  return looseOnly ? Math.max(0, Number(numberOfUnits || 0)) : 0;
+}
