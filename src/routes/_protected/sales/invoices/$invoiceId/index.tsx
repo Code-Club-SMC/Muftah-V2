@@ -8,6 +8,7 @@ import { getInvoiceDetailFn } from "@/server-functions/sales/invoice-detail-fn";
 import { CreateReturnDialog } from "@/components/sales/create-return-dialog";
 import { ReturnLifecycleActions } from "@/components/sales/return-lifecycle-actions";
 import { CreditNotePrintDialog } from "@/components/sales/credit-note-print-dialog";
+import { InvoicePrintDialog } from "@/components/sales/invoice-print-dialog";
 import { ReturnStatusBadge } from "@/components/sales/returns/return-status";
 import { conditionSummary, requestedUnits, receivedUnits } from "@/lib/sales/returns/return-lifecycle";
 import { getReturnUnitsPerCarton } from "@/lib/sales/returns/refund-pricing";
@@ -67,6 +68,14 @@ export const Route = createFileRoute("/_protected/sales/invoices/$invoiceId/")({
   component: InvoiceDetailPage,
 });
 
+// Free goods on a line: cartons on a carton line, packs on a loose line.
+function freeGoodsLabel(item: { numberOfCartons?: number | null; freeCartons?: number | null; discountCartons?: number | null }) {
+  const free = Number(item.freeCartons ?? 0) + Number(item.discountCartons ?? 0);
+  if (free <= 0) return "—";
+  const unit = Number(item.numberOfCartons ?? 0) > 0 ? "carton" : "pack";
+  return `${free} ${unit}${free === 1 ? "" : "s"}`;
+}
+
 function InvoiceDetailPage() {
   const { invoiceId } = useParams({ from: "/_protected/sales/invoices/$invoiceId/" });
 
@@ -85,6 +94,7 @@ function InvoiceDetailContent({ invoiceId }: { invoiceId: string }) {
     returnNumber?: number;
   } | null>(null);
   const [printCreditNoteReturnId, setPrintCreditNoteReturnId] = useState<string | null>(null);
+  const [printInvoiceOpen, setPrintInvoiceOpen] = useState(false);
   const { data } = useQuery<InvoiceDetailData>({
     queryKey: ["invoice-detail", invoiceId],
     queryFn: () => getInvoiceDetailFn({ data: { invoiceId } }),
@@ -133,7 +143,7 @@ function InvoiceDetailContent({ invoiceId }: { invoiceId: string }) {
               Reconcile
             </Link>
           </Button>
-          <Button variant="outline" size="sm">
+          <Button variant="outline" size="sm" onClick={() => setPrintInvoiceOpen(true)}>
             <Printer className="size-4 mr-1.5" />
             Print
           </Button>
@@ -167,6 +177,7 @@ function InvoiceDetailContent({ invoiceId }: { invoiceId: string }) {
                       <TableHead className="text-[11px]">Item</TableHead>
                       <TableHead className="text-[11px] text-right">Cartons</TableHead>
                       <TableHead className="text-[11px] text-right">Loose Units</TableHead>
+                      <TableHead className="text-[11px] text-right">Free</TableHead>
                       <TableHead className="text-[11px] text-right">Price/Carton</TableHead>
                       <TableHead className="text-[11px] text-right">Amount</TableHead>
                     </TableRow>
@@ -182,6 +193,7 @@ function InvoiceDetailContent({ invoiceId }: { invoiceId: string }) {
                         </TableCell>
                         <TableCell className="text-sm text-right tabular-nums">{item.numberOfCartons}</TableCell>
                         <TableCell className="text-sm text-right tabular-nums">{item.quantity}</TableCell>
+                        <TableCell className="text-sm text-right tabular-nums text-emerald-600">{freeGoodsLabel(item)}</TableCell>
                         <TableCell className="text-sm text-right tabular-nums">{PKR(Number(item.perCartonPrice))}</TableCell>
                         <TableCell className="text-sm text-right tabular-nums font-medium">{PKR(Number(item.amount))}</TableCell>
                       </TableRow>
@@ -436,6 +448,11 @@ function InvoiceDetailContent({ invoiceId }: { invoiceId: string }) {
             </CardContent>
           </Card>
 
+          <InvoicePrintDialog
+            open={printInvoiceOpen}
+            onOpenChange={setPrintInvoiceOpen}
+            invoiceId={printInvoiceOpen ? invoice.id : null}
+          />
           <CreditNotePrintDialog
             open={Boolean(printCreditNoteReturnId)}
             onOpenChange={(o) => {

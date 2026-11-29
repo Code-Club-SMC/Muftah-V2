@@ -429,18 +429,22 @@ export const InvoiceItemsSection = ({
                                                                 {hasComplete
                                                                     ? item.unitType === "carton" ? `${remaining} complete carton${remaining !== 1 ? "s" : ""} available` : `${remaining} units available`
                                                                     : item.unitType === "carton" ? "No complete cartons available" : "No units available"}
-                                                                {totalFreeCartons > 0 && (
-                                                                    <span className="ml-1 text-purple-600 font-medium">+ {totalFreeCartons} scheme</span>
-                                                                )}
-                                                                {appliedDiscountRule && autoFreeCartons > 0 && (
-                                                                    <span className="ml-1 text-purple-500 text-[9px]">(buy {appliedDiscountRule.quantityThreshold} get {appliedDiscountRule.freeUnits})</span>
-                                                                )}
                                                             </span>
                                                         );
                                                     })() : (
                                                         <span className="text-muted-foreground">No stock info</span>
                                                     )}
                                                 </div>
+
+                                                {/* Scheme free goods, on its own line so it stays readable */}
+                                                {totalFreeCartons > 0 && (
+                                                    <div className="mt-1 inline-flex w-fit items-center gap-1.5 whitespace-nowrap rounded-md bg-purple-500/15 px-2 py-0.5 text-xs font-semibold text-purple-700 dark:text-purple-300">
+                                                        <span>+{totalFreeCartons} free {item.unitType === "carton" ? "carton" : "pack"}{totalFreeCartons === 1 ? "" : "s"}</span>
+                                                        {appliedDiscountRule && autoFreeCartons > 0 && (
+                                                            <span className="font-medium opacity-80">(buy {appliedDiscountRule.quantityThreshold} get {appliedDiscountRule.freeUnits})</span>
+                                                        )}
+                                                    </div>
+                                                )}
 
                                                 {/* Free cartons — carton mode only */}
                                                 {item.unitType === "carton" && (
