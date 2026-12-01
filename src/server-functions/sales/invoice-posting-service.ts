@@ -36,6 +36,12 @@ import {
 } from "@/lib/sales/settlement/math";
 import { moneyString, roundMoney } from "@/lib/sales/settlement/money";
 import {
+  FREIGHT_EXPENSE_TYPE,
+  freightPaymentSourceId,
+  invoiceFreightTotals,
+  isFreightDeductedCustomer,
+} from "@/lib/sales/freight";
+import {
   and,
   eq,
   gte,
@@ -586,6 +592,7 @@ export async function postInvoice(
     ? Number(customerRecord.defaultMargin)
     : null;
   const pricingMode = getInvoicePricingMode(customerRecord?.customerType);
+  const freightDeducted = isFreightDeductedCustomer(customerRecord?.customerType);
   const factoryFloorWarehouse = await resolveInvoiceStockWarehouse(tx, input);
   const stockWarehouseId = factoryFloorWarehouse.id;
 
@@ -962,13 +969,25 @@ export async function postInvoice(
   const netInvoiceAmount = roundMoney(
     Math.max(0, totalAmount - invoiceDiscount),
   );
-  const totalPayable = roundMoney(
-    netInvoiceAmount + Number(data.expenses ?? 0),
-  );
+  // Distributor freight stays out of the total and is paid by the Transport payment below.
+  const { invoiceTotal: totalPayable, freightPaid } = invoiceFreightTotals({
+    netAmount: netInvoiceAmount,
+    freight: Number(data.expenses ?? 0),
+    freightDeducted,
+  });
+  if (freightPaid > totalPayable) {
+    throw new Error(
+      `Freight (${freightPaid.toFixed(2)}) cannot be more than the invoice total (${totalPayable.toFixed(2)}).`,
+    );
+  }
 
   const settlementPreview = calculateSettlement(
     totalPayable,
-    data.payments.map((payment) => ({
+    [
+      ...(freightPaid > 0
+        ? [{ amount: freightPaid, method: "expense_offset" as const, status: "confirmed" as const }]
+        : []),
+      ...data.payments.map((payment) => ({
       amount: payment.amount,
       method: payment.method,
       status:
@@ -976,9 +995,10 @@ export async function postInvoice(
         payment.method === "expense_offset" ||
         payment.method === "customer_credit" ||
         payment.instantVerify
-          ? "confirmed"
-          : "pending",
-    })),
+          ? ("confirmed" as const)
+          : ("pending" as const),
+      })),
+    ],
   );
   assertSettlementDueDate(settlementPreview, data.paymentDueDate);
 
@@ -1038,6 +1058,7 @@ export async function postInvoice(
       paymentStatus: "unpaid",
       expenses: (data.expenses ?? 0).toString(),
       expensesDescription: data.expensesDescription,
+      freightDeducted,
       invoiceDiscount: invoiceDiscount.toString(),
       invoiceDiscountDescription: data.invoiceDiscountDescription ?? null,
       amount: netInvoiceAmount.toString(),
@@ -1256,11 +1277,27 @@ export async function postInvoice(
     })
     .where(eq(customers.id, customerId));
 
+  const freightPayments =
+    freightPaid > 0
+      ? [
+          {
+            method: "expense_offset" as const,
+            amount: freightPaid,
+            paymentDate: input.businessDate,
+            expenseType: FREIGHT_EXPENSE_TYPE,
+            sourceRecordId: freightPaymentSourceId(invoice.id),
+            notes: data.expensesDescription?.trim()
+              ? `Freight paid to transporter by distributor · ${data.expensesDescription.trim()}`
+              : "Freight paid to transporter by distributor",
+          },
+        ]
+      : [];
+
   await createInitialPayments(tx, {
     invoiceId: invoice.id,
     actorId: userId,
     source: input.source === "online" ? "invoice_creation" : "offline_import",
-    payments: data.payments as any,
+    payments: [...freightPayments, ...(data.payments as any[])],
   });
 
   const postedInvoice = await tx.query.invoices.findFirst({

@@ -75,8 +75,10 @@ describe("offline invoice print data", () => {
     expect(printed.data.date).toBe("03-Nov-2026");
     expect(printed.data.items[0]).toMatchObject({ cartonQty: "2-3", schemeCarton: "0-0", cartonRate: 1200, netAmount: 2700 });
     expect(printed.data.freight).toBe(100);
-    // 2 cartons x 1200 + 3 loose packs x 100 = 2700, plus 100 freight.
-    expect(printed.data.invoiceAmount).toBe(2800);
+    // 2 cartons x 1200 + 3 loose packs x 100 = 2700. Distributor freight is paid by
+    // the distributor, so it stays out of the total and the print takes it off.
+    expect(printed.data.invoiceAmount).toBe(2700);
+    expect(printed.data.freightDeducted).toBe(true);
     expect(printed.data.previousBalance).toBe(5000);
   });
 

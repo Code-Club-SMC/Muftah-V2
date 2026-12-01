@@ -48,9 +48,9 @@ describe("shared invoice posting contract", () => {
 	});
 
 	it("recomputes totals and distributor pricing on the server", () => {
-		expect(postingSource).toContain("const totalPayable = roundMoney(");
+		expect(postingSource).toContain("const { invoiceTotal: totalPayable, freightPaid } = invoiceFreightTotals({");
 		expect(postingSource).toContain(
-			"netInvoiceAmount + Number(data.expenses ?? 0)",
+			"freight: Number(data.expenses ?? 0)",
 		);
 		expect(postingSource).toContain("buildConfiguredRecipePriceMap({");
 		expect(postingSource).toContain("preferConfiguredRate:");

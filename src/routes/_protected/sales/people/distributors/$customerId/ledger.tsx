@@ -5,6 +5,7 @@
 
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useState, useCallback } from "react";
+import { isFreightPayment } from "@/lib/sales/freight";
 import { format, startOfMonth, endOfMonth } from "date-fns";
 import { type DateRange } from "react-day-picker";
 import { useQuery } from "@tanstack/react-query";
@@ -693,7 +694,11 @@ function LedgerTableRow({
               const displayNotes = (digitalMatch && pay.notes)
                 ? pay.notes.slice(digitalMatch[0].length).trim().replace(/^[·•-]\s*/, "")
                 : pay.notes;
-              const methodLabel = provider ? provider : pay.method.replaceAll("_", " ");
+              const methodLabel = provider
+                ? provider
+                : isFreightPayment(pay)
+                  ? "Transport · freight paid by distributor"
+                  : pay.method.replaceAll("_", " ");
 
               return (
                 <div className="space-y-1">
@@ -831,12 +836,16 @@ function LedgerTableRow({
                 {entry.expenses > 0 && (
                   <>
                     <div>
-                      <span className="text-muted-foreground">Expenses:</span>{" "}
+                      <span className="text-muted-foreground">
+                        {entry.freightDeducted ? "Freight Paid by Distributor:" : "Expenses:"}
+                      </span>{" "}
                       <span className="font-medium">{formatPKR(entry.expenses, false)}</span>
                     </div>
                     {entry.expensesDescription && (
                       <div className="col-span-3">
-                        <span className="text-muted-foreground">Expense Note:</span>{" "}
+                        <span className="text-muted-foreground">
+                          {entry.freightDeducted ? "Freight Note:" : "Expense Note:"}
+                        </span>{" "}
                         <span className="font-medium">{entry.expensesDescription}</span>
                       </div>
                     )}

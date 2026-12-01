@@ -267,6 +267,13 @@
       "when": 1796053179375,
       "tag": "0037_married_wendigo",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796116537429,
+      "tag": "0038_warm_joseph",
+      "breakpoints": true
     }
   ]
 }

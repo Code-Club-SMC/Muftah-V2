@@ -128,8 +128,8 @@ describe("sales workflow regressions", () => {
     expect(invoiceSource).toContain('customerType: true');
     expect(invoiceSource).not.toContain("isRetailerInvoice");
     expect(invoiceSource).toContain("if (invoiceDiscount > totalAmount)");
-    expect(invoiceSource).toContain("const totalPayable = roundMoney(");
-    expect(invoiceSource).toContain("netInvoiceAmount + Number(data.expenses ?? 0)");
+    expect(invoiceSource).toContain("invoiceFreightTotals({");
+    expect(invoiceSource).toContain("freight: Number(data.expenses ?? 0)");
     expect(invoiceSource).toContain("const settlementPreview = calculateSettlement(");
     expect(invoiceSource).toContain("assertSettlementDueDate(settlementPreview, data.paymentDueDate)");
     expect(invoiceSource).toContain("invoiceDiscount: invoiceDiscount.toString()");

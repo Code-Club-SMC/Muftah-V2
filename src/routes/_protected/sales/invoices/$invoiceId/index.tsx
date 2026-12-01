@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useParams } from "@tanstack/react-router";
 import { Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { isFreightPayment } from "@/lib/sales/freight";
 import { format, formatDistanceToNow } from "date-fns";
 import { cn } from "@/lib/utils";
 import { GenericLoader } from "@/components/custom/generic-loader";
@@ -221,13 +222,13 @@ function InvoiceDetailContent({ invoiceId }: { invoiceId: string }) {
                     <div key={p.id} className="grid gap-3 rounded-lg border p-3 md:grid-cols-[1fr_1fr_auto]">
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-medium">{paymentMethodLabel(p.method)}</p>
+                          <p className="text-sm font-medium">{paymentMethodLabel(p.method, p.expenseType)}</p>
                           <Badge variant={paymentStatusVariant(p.status)}>
                             {paymentStatusLabel(p.status)}
                           </Badge>
                         </div>
                         <p className="text-xs text-muted-foreground">
-                          Destination: {p.method === "customer_credit" ? "Customer Store Credit" : p.method === "expense_offset" ? "Salary Offset" : (p.wallet?.name ?? "No account")}
+                          Destination: {p.method === "customer_credit" ? "Customer Store Credit" : isFreightPayment(p) ? "Paid to transporter by distributor" : p.method === "expense_offset" ? "Salary Offset" : (p.wallet?.name ?? "No account")}
                         </p>
                         {p.reference && <p className="text-xs text-muted-foreground">Reference: {p.reference}</p>}
                         {p.method === "cheque" && (
@@ -273,8 +274,14 @@ function InvoiceDetailContent({ invoiceId }: { invoiceId: string }) {
                 <span className="font-medium">{PKR(Number(invoice.amount))}</span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">Invoice Expense</span>
-                <span className="font-medium text-amber-600">{Number(invoice.expenses) > 0 ? PKR(Number(invoice.expenses)) : "—"}</span>
+                <span className="text-muted-foreground">
+                  {invoice.freightDeducted ? "Freight Paid by Distributor (deducted)" : "Invoice Expense"}
+                </span>
+                <span className="font-medium text-amber-600">
+                  {Number(invoice.expenses) > 0
+                    ? `${invoice.freightDeducted ? "- " : ""}${PKR(Number(invoice.expenses))}`
+                    : "—"}
+                </span>
               </div>
               {(isRetailerInvoice || invoiceDiscount > 0) && (
                 <div className="flex items-center justify-between">
@@ -616,9 +623,10 @@ function InvoiceDetailContent({ invoiceId }: { invoiceId: string }) {
 
 // ── Small Components ───────────────────────────────────────────────────────
 
-function paymentMethodLabel(method: string) {
+function paymentMethodLabel(method: string, expenseType?: string | null) {
   if (method === "bank_transfer") return "Bank Transfer";
   if (method === "cheque") return "Cheque";
+  if (isFreightPayment({ method, expenseType })) return "Transport (Freight)";
   if (method === "expense_offset") return "Expense Offset";
   if (method === "customer_credit") return "Store Credit";
   return "Cash";

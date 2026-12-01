@@ -847,7 +847,11 @@ export function EntryForm({
             <p className="text-xs uppercase text-muted-foreground">Discount / freight</p>
             <p className="text-lg font-semibold">
               {preview.invoiceDiscount > 0 ? `-${formatPKR(preview.invoiceDiscount, false)}` : "—"}
-              {preview.expenses > 0 ? ` +${formatPKR(preview.expenses, false)}` : ""}
+              {preview.expenses > 0
+                ? preview.freightDeducted
+                  ? ` · freight paid by distributor -${formatPKR(preview.expenses, false)}`
+                  : ` +${formatPKR(preview.expenses, false)}`
+                : ""}
             </p>
           </div>
           <div>
@@ -856,7 +860,10 @@ export function EntryForm({
           </div>
           <div>
             <p className="text-xs uppercase text-muted-foreground">Received now</p>
-            <p className="text-xl font-semibold">{formatPKR(preview.paidAmount + preview.pendingAmount, false)}</p>
+            {/* Distributor freight is counted as paid; show it apart from money received. */}
+            <p className="text-xl font-semibold">
+              {formatPKR(preview.paidAmount + preview.pendingAmount - (preview.freightDeducted ? preview.expenses : 0), false)}
+            </p>
           </div>
           <div>
             <p className="text-xs uppercase text-muted-foreground">Still due</p>

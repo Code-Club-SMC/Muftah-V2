@@ -1,5 +1,6 @@
 import { discountedCartonRate } from "@/lib/sales/invoice-line-pricing";
 import { getApplicableDistributorFreeCartons } from "@/lib/sales/distributor-discount-rules";
+import { invoiceFreightTotals, isFreightDeductedCustomer } from "@/lib/sales/freight";
 import { OFFLINE_SALES_MAX_ITEMS_PER_INVOICE } from "./constants";
 import type {
   OfflineSalesReferenceSnapshot,
@@ -16,8 +17,9 @@ import type {
  *
  * It follows the online invoice rules: a distributor pays the distributor rate
  * less the distributor's margin and gets the saved free-carton scheme; a retailer or walk-in pays the general
- * rate; any invoice can get an invoice discount; freight and other
- * expenses add to the total; bank and digital payments carry the same details
+ * rate; any invoice can get an invoice discount; distributor freight stays out
+ * of the total and counts as paid (the distributor paid the transporter), other
+ * customers' freight and expenses add to the total; bank and digital payments carry the same details
  * the online form asks for.
  */
 
@@ -161,7 +163,9 @@ export type CalculatedOfflineInvoice = {
   itemsTotal: number;
   invoiceDiscount: number;
   expenses: number;
-  /** What the customer owes in total: lines - discount + expenses. */
+  /** true: distributor freight, kept out of the total and counted as paid. */
+  freightDeducted: boolean;
+  /** Invoice total: lines - discount, plus expenses only when freight is not deducted. */
   invoiceAmount: number;
   paidAmount: number;
   pendingAmount: number;
@@ -464,7 +468,17 @@ export function calculateOfflineEntry(
   const expenses = money(entry.expenses ?? 0);
   if (!Number.isFinite(expenses) || expenses < 0) issues.push(issue("invalid_expenses", "Freight and expenses cannot be negative", "Invoice"));
   const netAmount = money(Math.max(0, itemsTotal - invoiceDiscount));
-  const invoiceAmount = money(netAmount + expenses);
+  const freightDeducted = isFreightDeductedCustomer(
+    entry.saleType === "direct_distributor" ? "distributor" : retailer?.customerType,
+  );
+  const { invoiceTotal: invoiceAmount, freightPaid } = invoiceFreightTotals({
+    netAmount,
+    freight: Number.isFinite(expenses) ? expenses : 0,
+    freightDeducted,
+  });
+  if (freightPaid > invoiceAmount) {
+    issues.push(issue("freight_exceeds_total", `Freight (${freightPaid.toFixed(2)}) cannot be more than the invoice total (${invoiceAmount.toFixed(2)})`, "Invoice"));
+  }
 
   const wallets = new Map(reference.wallets.map((wallet) => [wallet.code, wallet]));
   const payments: CalculatedOfflinePayment[] = [];
@@ -540,7 +554,8 @@ export function calculateOfflineEntry(
   // other bank money waits for finance, the rest is still to be paid later.
   const settled = (value: CalculatedOfflinePayment) =>
     value.method === "cash" || value.method === "expense_offset" || value.instantVerify;
-  const paidAmount = money(payments.filter(settled).reduce((total, value) => total + value.amount, 0));
+  // Distributor freight is recorded as a Transport payment when the invoice posts.
+  const paidAmount = money(payments.filter(settled).reduce((total, value) => total + value.amount, freightPaid));
   const pendingAmount = money(payments.filter((value) => !settled(value)).reduce((total, value) => total + value.amount, 0));
   const outstandingAmount = money(Math.max(0, invoiceAmount - paidAmount));
   const payLaterAmount = money(invoiceAmount - paidAmount - pendingAmount);
@@ -556,6 +571,7 @@ export function calculateOfflineEntry(
     itemsTotal,
     invoiceDiscount: Number.isFinite(invoiceDiscount) ? invoiceDiscount : 0,
     expenses: Number.isFinite(expenses) ? expenses : 0,
+    freightDeducted,
     invoiceAmount,
     paidAmount,
     pendingAmount,

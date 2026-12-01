@@ -500,15 +500,15 @@ describe("invoice create/edit regressions", () => {
     expect(source).toContain("const isDistributorInvoice = values.customerType === \"distributor\"");
     expect(source).toContain("invoiceDiscount");
     expect(source).toContain("const appliedDiscount = Math.min(invoiceDiscount, totalAmount)");
-    expect(source).toContain("roundMoney((totalAmount - appliedDiscount) + expenses)");
-    expect(source).toContain("calculatePaymentBreakdown(totalPayable, value.payments)");
+    expect(source).toContain("netAmount: roundMoney(totalAmount - appliedDiscount)");
+    expect(source).toContain("invoiceFreightTotals(");
+    expect(source).toContain("isNewInvoice ? freightPaid : 0");
     expect(source).toContain("payments: normalizedPayments");
     expect(source).toContain("paymentDueDate:");
     expect(source).not.toContain("value.cash");
     expect(source).not.toContain("value.credit");
     expect(source).not.toContain("value.account");
     expect(source).not.toContain("value.creditReturnDate");
-    expect(source).toContain("const totalPayable = roundMoney(grossPayable);");
     expect(source).not.toContain("computeProfit(items, availableStock) - expenses");
     expect(source).toContain("totalProfit={totalProfit}");
     expect(utilsSource).toContain("resolveClientBaseCartonRate(");
@@ -520,7 +520,7 @@ describe("invoice create/edit regressions", () => {
 
     expect(source).toContain('step="0.01"');
     expect(source).toContain('form.setFieldValue("payments", [');
-    expect(source).toContain("amount: Number(totalPayable.toFixed(2))");
+    expect(source).toContain("amount: Number(Math.max(0, totalPayable - freightPaidNow).toFixed(2))");
     expect(source).toContain("Paid Amount");
     expect(source).toContain("Pending Verification");
     expect(source).toContain("Outstanding Amount");
@@ -537,7 +537,7 @@ describe("invoice create/edit regressions", () => {
   it("shows invoice expense in summary only without reducing displayed profit", () => {
     const source = readFileSync(DETAIL_SHEET, "utf8");
 
-    expect(source).toContain('uppercase">Invoice Expense<');
+    expect(source).toContain('{invoice.freightDeducted ? "Freight Paid by Distributor" : "Invoice Expense"}');
     expect(source).toContain('uppercase">Sale Quantity<');
     expect(source).toContain('uppercase">Discount<');
     expect(source).toContain("const invoiceDiscount = Number(invoice.invoiceDiscount) || 0;");

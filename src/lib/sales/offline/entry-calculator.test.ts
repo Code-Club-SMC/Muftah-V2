@@ -255,9 +255,30 @@ describe("offline entry calculator", () => {
       ...patch,
     });
 
-    it("adds freight to the total", () => {
-      const result = calculateOfflineEntry(direct({ expenses: 250, expensesDescription: "Loading" }), reference, 7);
-      expect([result.itemsTotal, result.expenses, result.invoiceAmount]).toEqual([10500, 250, 10750]);
+    it("keeps distributor freight out of the total and counts it as paid", () => {
+      const result = calculateOfflineEntry(
+        direct({ expenses: 250, expensesDescription: "Loading", paymentDueDate: "2026-11-30" }),
+        reference,
+        7,
+      );
+      expect([result.itemsTotal, result.expenses, result.invoiceAmount]).toEqual([10500, 250, 10500]);
+      expect(result.freightDeducted).toBe(true);
+      expect([result.paidAmount, result.outstandingAmount, result.payLaterAmount]).toEqual([250, 10250, 10250]);
+    });
+
+    it("rejects distributor freight above the invoice total", () => {
+      const result = calculateOfflineEntry(direct({ expenses: 20000, paymentDueDate: "2026-11-30" }), reference, 7);
+      expect(result.issues.map((value) => value.code)).toContain("freight_exceeds_total");
+    });
+
+    it("still adds a retailer's freight to the total", () => {
+      const result = calculateOfflineEntry(
+        direct({ saleType: "direct_retailer", distributorCode: "C-7", expenses: 250, paymentDueDate: "2026-11-30" }),
+        reference,
+        7,
+      );
+      expect(result.freightDeducted).toBe(false);
+      expect([result.expenses, result.invoiceAmount - result.itemsTotal, result.paidAmount]).toEqual([250, 250, 0]);
     });
 
     it("writes bank and digital notes exactly as the online form does", () => {
