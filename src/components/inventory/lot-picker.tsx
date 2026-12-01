@@ -1,5 +1,5 @@
 import Big from "big.js";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId } from "react";
 import { Input } from "@/components/ui/input";
 import { checkLotPicks, checkOldestFirst, defaultLotPicks, lotDateLabel, lotLabel, oldestFirstPicks, type LotBalance, type LotPick } from "@/lib/inventory/material-lots";
 
@@ -19,19 +19,23 @@ const samePicks = (a: LotPick[], b: LotPick[]) => a.length === b.length && a.eve
 export function LotPicker({ name, unit, required, lots, value, onChange, oldestFirst = false, hidePrices = false, legend, whereLabel = "here" }: { name: string; unit: string; required: string; lots: LotBalance[]; value: LotPick[]; onChange: (picks: LotPick[]) => void; oldestFirst?: boolean; hidePrices?: boolean; legend?: string; whereLabel?: string }) {
   const id = useId();
   const prefill = oldestFirst ? oldestFirstPicks : defaultLotPicks;
-  const previousRequired = useRef(required);
   useEffect(() => {
-    const before = previousRequired.current;
-    previousRequired.current = required;
     const preset = prefill(required, lots);
     if (value.length === 0) {
       if (preset.length) onChange(preset);
       return;
     }
-    // A pre-fill the operator left alone follows the new requirement.
-    const stale = prefill(before, lots);
-    const untouched = stale.length > 0 && samePicks(stale, value);
-    if (before !== required && untouched) onChange(preset);
+    // A pre-fill the operator left alone follows the new requirement. Judged from the picks
+    // themselves, so it also works when the picker was hidden while the requirement changed.
+    let total = new Big(0);
+    try {
+      for (const pick of value) total = total.plus(pick.quantity);
+    } catch {
+      return;
+    }
+    if (total.eq(required)) return;
+    const stale = prefill(total.toString(), lots);
+    if (stale.length > 0 && samePicks(stale, value)) onChange(preset);
     // Pre-fill once per requirement or lot list change, never over the operator's input.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [required, lots]);

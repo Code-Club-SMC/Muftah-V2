@@ -45,6 +45,19 @@ describe("LotPicker", () => {
     expect(input().value).toBe("55");
   });
 
+  it("refreshes an untouched pre-fill when the picker comes back with a new need", () => {
+    function Toggle({ required, shown }: { required: string; shown: boolean }) {
+      const [value, setValue] = useState<LotPick[]>([]);
+      return shown ? <LotPicker oldestFirst name="Bag" unit="pcs" required={required} lots={[lots[0]]} value={value} onChange={setValue} /> : null;
+    }
+    const view = render(<Toggle required="3" shown />);
+    const input = () => screen.getByLabelText("Lot 1 Oct, 120 pcs here") as HTMLInputElement;
+    expect(input().value).toBe("3.000");
+    view.rerender(<Toggle required="3" shown={false} />);
+    view.rerender(<Toggle required="5" shown />);
+    expect(input().value).toBe("5.000");
+  });
+
   it("does not pre-fill when there is a choice", () => {
     render(<Harness required="50" />);
     expect((screen.getByLabelText("Rs 115/kg (first 1 Oct), 120 kg here") as HTMLInputElement).value).toBe("");
