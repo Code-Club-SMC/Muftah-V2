@@ -3,13 +3,16 @@ import {
   useQuery,
   useMutation,
   useQueryClient,
+  keepPreviousData,
 } from "@tanstack/react-query";
 import {
   getInvoicesFn,
+  getInvoiceFilterOptionsFn,
   createInvoiceFn,
   getInvoiceStatsFn,
   deleteInvoiceFn,
   updateInvoiceFn,
+  type InvoiceListRequest,
 } from "@/server-functions/sales/invoices-fn";
 import { getInvoiceDetailFn } from "@/server-functions/sales/invoice-detail-fn";
 import { CreateInvoiceInput, UpdateInvoiceInput } from "@/db/zod_schemas";
@@ -44,6 +47,25 @@ export const useGetInvoices = (params: {
     queryFn: () => getInvoicesFn({ data: params }),
     gcTime: 0,
     staleTime: 0,
+  });
+};
+
+export type InvoiceListParams = InvoiceListRequest;
+
+/** Invoice list for the All Invoices page: keeps the last result on screen while filters change. */
+export const useInvoiceList = (params: InvoiceListParams) => {
+  return useQuery({
+    queryKey: invoicesKeys.list(params),
+    queryFn: () => getInvoicesFn({ data: params }),
+    placeholderData: keepPreviousData,
+  });
+};
+
+export const useInvoiceFilterOptions = () => {
+  return useQuery({
+    queryKey: [...invoicesKeys.all, "filter-options"],
+    queryFn: () => getInvoiceFilterOptionsFn(),
+    staleTime: 1000 * 60 * 5,
   });
 };
 

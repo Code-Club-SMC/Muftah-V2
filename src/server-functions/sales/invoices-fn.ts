@@ -8,6 +8,8 @@ import {
   priceChangeLog,
   entityRecipeRates,
   salesReturns,
+  orderBookers,
+  salesmen,
 } from "@/db/schemas/sales-erp-schema";
 import { finishedGoodsStock, warehouses } from "@/db/schemas/inventory-schema";
 import { cartons, adjustmentLog, returnRecords } from "@/db/schemas/manufacturing-schema";
@@ -72,6 +74,7 @@ import {
   endOfDay,
 } from "date-fns";
 import { logActivityQuiet } from "@/lib/activity-logger.server";
+import { reportDateBounds } from "@/lib/report-dates";
 
 // ── Shared sort config ─────────────────────────────────────────────────────
 const sortFields = {
@@ -80,6 +83,9 @@ const sortFields = {
   outstandingAmount: invoices.outstandingAmount,
   createdAt: invoices.createdAt,
 } as const;
+
+// Money still owed and the payment due date has passed.
+const overdueCondition = sql`${invoices.outstandingAmount} > 0 and ${invoices.paymentDueDate} is not null and ${invoices.paymentDueDate} < now()`;
 
 // ── Helper: build invoice status conditions ────────────────────────────────
 const buildStatusCondition = (status: string): SQL | undefined => {
@@ -92,6 +98,7 @@ const buildStatusCondition = (status: string): SQL | undefined => {
     );
   }
   if (status === "partial") return eq(invoices.paymentStatus, "partially_paid");
+  if (status === "overdue") return overdueCondition;
   return undefined;
 };
 
@@ -680,111 +687,185 @@ const resolveCanonicalInvoiceLine = ({
 // ═══════════════════════════════════════════════════════════════════════════
 // GET INVOICES (extended with advanced filters)
 // ═══════════════════════════════════════════════════════════════════════════
+const invoiceListInputSchema = z.object({
+  page: z.number().int().positive().default(1),
+  limit: z.number().int().positive().max(10000).default(10),
+  dateFrom: z.string().optional(),
+  dateTo: z.string().optional(),
+  month: z.number().min(0).max(11).nullable().optional(),
+  year: z.number().optional(),
+  status: z.enum(["paid", "outstanding", "partial", "overdue"]).optional(),
+  customerType: z.enum(["distributor", "retailer"]).optional(),
+  customerId: z.string().optional(),
+  // An id, or "none" for invoices without one.
+  orderBookerId: z.string().optional(),
+  salesmanId: z.string().optional(),
+  warehouseId: z.string().optional(),
+  amountMin: z.number().min(0).optional(),
+  amountMax: z.number().min(0).optional(),
+  search: z.string().optional(),
+  sortBy: z
+    .enum(["date", "totalPrice", "outstandingAmount", "createdAt"])
+    .default("createdAt"),
+  sortOrder: z.enum(["asc", "desc"]).default("desc"),
+});
+
+type InvoiceListInput = z.infer<typeof invoiceListInputSchema>;
+/** What callers pass to getInvoicesFn (defaults filled in on the server). */
+export type InvoiceListRequest = z.input<typeof invoiceListInputSchema>;
+
+/** Filters shared by the invoice list and its summary totals. */
+const buildInvoiceListConditions = (
+  db: typeof import("@/db").db,
+  data: InvoiceListInput,
+): SQL[] => {
+  const conditions: SQL[] = [];
+
+  // Date range: whole Pakistan days (dates are stored as UTC instants).
+  const { fromDate, toDate } = reportDateBounds({
+    dateFrom: data.dateFrom || undefined,
+    dateTo: data.dateTo || undefined,
+  });
+  if (fromDate) conditions.push(gte(invoices.date, fromDate));
+  if (toDate) conditions.push(lte(invoices.date, toDate));
+
+  // Month/year filters
+  if (data.month != null && data.year !== undefined) {
+    const targetDate = new Date(data.year, data.month, 1);
+    conditions.push(gte(invoices.date, startOfMonth(targetDate)));
+    conditions.push(lte(invoices.date, endOfMonth(targetDate)));
+  } else if (data.year !== undefined) {
+    const targetDate = new Date(data.year, 0, 1);
+    conditions.push(gte(invoices.date, startOfYear(targetDate)));
+    conditions.push(lte(invoices.date, endOfYear(targetDate)));
+  }
+
+  const statusCondition = buildStatusCondition(data.status ?? "");
+  if (statusCondition) conditions.push(statusCondition);
+
+  if (data.customerType) {
+    conditions.push(buildCustomerTypeCondition(db, data.customerType));
+  }
+  if (data.customerId) conditions.push(eq(invoices.customerId, data.customerId));
+  if (data.orderBookerId) {
+    conditions.push(
+      data.orderBookerId === "none"
+        ? isNull(invoices.orderBookerId)
+        : eq(invoices.orderBookerId, data.orderBookerId),
+    );
+  }
+  if (data.salesmanId) {
+    conditions.push(
+      data.salesmanId === "none"
+        ? isNull(invoices.salesmanId)
+        : eq(invoices.salesmanId, data.salesmanId),
+    );
+  }
+  if (data.warehouseId) conditions.push(eq(invoices.warehouseId, data.warehouseId));
+
+  if (data.amountMin !== undefined) {
+    conditions.push(gte(invoices.totalPrice, data.amountMin.toString()));
+  }
+  if (data.amountMax !== undefined) {
+    conditions.push(lte(invoices.totalPrice, data.amountMax.toString()));
+  }
+
+  // Invoice number search
+  if (data.search) {
+    const safeSearch = data.search.replace(/[%_]/g, "");
+    if (safeSearch) {
+      conditions.push(like(invoices.invoiceNumber, `%${safeSearch}%`));
+    }
+  }
+
+  return conditions;
+};
+
 export const getInvoicesFn = createServerFn()
   .middleware([requireSalesViewMiddleware])
-  .inputValidator((input: any) =>
-    z
-      .object({
-        page: z.number().int().positive().default(1),
-        limit: z.number().int().positive().default(10),
-        dateFrom: z.string().optional(),
-        dateTo: z.string().optional(),
-        month: z.number().min(0).max(11).nullable().optional(),
-        year: z.number().optional(),
-        status: z.enum(["paid", "outstanding", "partial"]).optional(),
-        customerType: z.enum(["distributor", "retailer"]).optional(),
-        warehouseId: z.string().optional(),
-        amountMin: z.number().min(0).optional(),
-        amountMax: z.number().min(0).optional(),
-        search: z.string().optional(),
-        sortBy: z
-          .enum(["date", "totalPrice", "outstandingAmount", "createdAt"])
-          .default("createdAt"),
-        sortOrder: z.enum(["asc", "desc"]).default("desc"),
-      })
-      .parse(input),
-  )
+  .inputValidator((input: any) => invoiceListInputSchema.parse(input))
   .handler(async ({ data }) => {
     const { db } = await import("@/db");
     const offset = (data.page - 1) * data.limit;
-    const conditions: SQL[] = [];
-
-    // Date range filters
-    if (data.dateFrom) {
-      const from = parseISO(data.dateFrom);
-      if (isValid(from)) conditions.push(gte(invoices.date, from));
-    }
-    if (data.dateTo) {
-      const to = parseISO(data.dateTo);
-      if (isValid(to)) conditions.push(lte(invoices.date, endOfDay(to)));
-    }
-
-    // Month/year filters
-    if (data.month != null && data.year !== undefined) {
-      const targetDate = new Date(data.year, data.month, 1);
-      conditions.push(gte(invoices.date, startOfMonth(targetDate)));
-      conditions.push(lte(invoices.date, endOfMonth(targetDate)));
-    } else if (data.year !== undefined) {
-      const targetDate = new Date(data.year, 0, 1);
-      conditions.push(gte(invoices.date, startOfYear(targetDate)));
-      conditions.push(lte(invoices.date, endOfYear(targetDate)));
-    }
-
-    // Status filter
-    const statusCondition = buildStatusCondition(data.status ?? "");
-    if (statusCondition) conditions.push(statusCondition);
-
-    // Customer type filter
-    if (data.customerType) {
-      conditions.push(buildCustomerTypeCondition(db, data.customerType));
-    }
-
-    // Warehouse filter
-    if (data.warehouseId) {
-      conditions.push(eq(invoices.warehouseId, data.warehouseId));
-    }
-
-    // Amount range filters
-    if (data.amountMin !== undefined) {
-      conditions.push(gte(invoices.totalPrice, data.amountMin.toString()));
-    }
-    if (data.amountMax !== undefined) {
-      conditions.push(lte(invoices.totalPrice, data.amountMax.toString()));
-    }
-
-    // Slip number search filter
-    if (data.search) {
-      const safeSearch = data.search.replace(/[%_]/g, "");
-      if (safeSearch) {
-        conditions.push(like(invoices.invoiceNumber, `%${safeSearch}%`));
-      }
-    }
-
+    const conditions = buildInvoiceListConditions(db, data);
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
-    const [totalResult] = await db
-      .select({ value: count() })
+    // Totals across every matching invoice, not just this page.
+    const [summaryRow] = await db
+      .select({
+        count: count(),
+        billed: sql<string>`coalesce(sum(${invoices.totalPrice}), 0)`,
+        received: sql<string>`coalesce(sum(${invoices.paidAmount}), 0)`,
+        outstanding: sql<string>`coalesce(sum(${invoices.outstandingAmount}), 0)`,
+        overdue: sql<string>`coalesce(sum(${invoices.outstandingAmount}) filter (where ${overdueCondition}), 0)`,
+      })
       .from(invoices)
-      .leftJoin(customers, eq(invoices.customerId, customers.id))
       .where(whereClause);
 
     const sortColumn = sortFields[data.sortBy] ?? invoices.createdAt;
+    const direction = data.sortOrder === "asc" ? drizzleAsc : drizzleDesc;
 
     const dataQuery = await db.query.invoices.findMany({
       where: whereClause,
-      with: { customer: true, warehouse: true },
+      with: {
+        customer: true,
+        warehouse: true,
+        orderBooker: { columns: { id: true, name: true } },
+        salesman: { columns: { id: true, name: true } },
+      },
       limit: data.limit,
       offset,
-      orderBy:
-        data.sortOrder === "asc"
-          ? [drizzleAsc(sortColumn)]
-          : [drizzleDesc(sortColumn)],
+      orderBy: [direction(sortColumn), drizzleDesc(invoices.createdAt)],
     });
 
+    const total = Number(summaryRow.count);
     return {
       data: dataQuery,
-      total: Number(totalResult.value),
-      pageCount: Math.ceil(Number(totalResult.value) / data.limit),
+      total,
+      pageCount: Math.ceil(total / data.limit),
+      summary: {
+        count: total,
+        billed: Number(summaryRow.billed),
+        received: Number(summaryRow.received),
+        outstanding: Number(summaryRow.outstanding),
+        overdue: Number(summaryRow.overdue),
+      },
+    };
+  });
+
+/** Choices for the invoice list filters. */
+export const getInvoiceFilterOptionsFn = createServerFn()
+  .middleware([requireSalesViewMiddleware])
+  .handler(async () => {
+    const { db } = await import("@/db");
+    const [customerRows, orderBookerRows, salesmanRows, warehouseRows] = await Promise.all([
+      db
+        .select({
+          id: customers.id,
+          name: customers.name,
+          city: customers.city,
+          customerType: customers.customerType,
+        })
+        .from(customers)
+        .orderBy(drizzleAsc(customers.name)),
+      db
+        .select({ id: orderBookers.id, name: orderBookers.name })
+        .from(orderBookers)
+        .orderBy(drizzleAsc(orderBookers.name)),
+      db
+        .select({ id: salesmen.id, name: salesmen.name })
+        .from(salesmen)
+        .orderBy(drizzleAsc(salesmen.name)),
+      db
+        .select({ id: warehouses.id, name: warehouses.name })
+        .from(warehouses)
+        .orderBy(drizzleAsc(warehouses.name)),
+    ]);
+    return {
+      customers: customerRows,
+      orderBookers: orderBookerRows,
+      salesmen: salesmanRows,
+      warehouses: warehouseRows,
     };
   });
 

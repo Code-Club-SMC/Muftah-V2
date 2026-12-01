@@ -2,11 +2,11 @@ import { useCallback, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { format } from "date-fns";
 import { Loader2, Trash2 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import {
   Table,
   TableBody,
   TableCell,
+  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
@@ -26,16 +26,27 @@ import { useDeleteInvoice } from "@/hooks/sales/use-invoices";
 import { InvoiceDetailSheet } from "@/components/sales/invoice-detail-sheet";
 import { InvoicePrintDialog } from "@/components/sales/invoice-print-dialog";
 import { InvoiceActionsMenu } from "@/components/sales/invoice-actions-menu";
-import { InvoiceTypeBadge } from "@/components/sales/invoice-type-badge";
+import { invoicePaymentState } from "@/lib/sales/invoice-payment-state";
 
-const PKR = (v: number) =>
-  `PKR ${v.toLocaleString("en-PK", { minimumFractionDigits: 2 })}`;
+export type InvoiceSortKey = "date" | "totalPrice" | "outstandingAmount";
+
+type Props = {
+  invoices: any[];
+  /** Sortable column headers (All Invoices page). */
+  sort?: { by: InvoiceSortKey; order: "asc" | "desc" };
+  onSort?: (by: InvoiceSortKey) => void;
+  /** Adds a row that sums the invoices shown. */
+  showPageTotals?: boolean;
+};
+
+const money = (v: number) =>
+  v.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 
 /**
  * Invoice table with view, print and delete actions.
  * Used by the New Invoice page (recent invoices) and the All Invoices page.
  */
-export const InvoiceListTable = ({ invoices }: { invoices: any[] }) => {
+export const InvoiceListTable = ({ invoices, sort, onSort, showPageTotals }: Props) => {
   const deleteInvoice = useDeleteInvoice();
   const [detailInvoiceId, setDetailInvoiceId] = useState<string | null>(null);
   const [detailSheetOpen, setDetailSheetOpen] = useState(false);
@@ -64,20 +75,24 @@ export const InvoiceListTable = ({ invoices }: { invoices: any[] }) => {
 
   return (
     <>
-      <div className="rounded-xl border border-border/60 bg-card overflow-hidden">
-        <Table>
+      {/* contain:inline-size keeps the wide table from stretching the page; it scrolls here instead. */}
+      <div className="overflow-x-auto rounded-lg border [contain:inline-size]">
+        <Table className="min-w-[1080px] text-[13px] [&_td]:px-2.5 [&_td]:py-2 [&_th]:h-10 [&_th]:px-2.5">
           <TableHeader>
-            <TableRow>
-              <TableHead className="text-[11px]">Invoice No.</TableHead>
-              <TableHead className="text-[11px]">Date</TableHead>
-              <TableHead className="text-[11px]">Customer</TableHead>
-              <TableHead className="text-[11px]">Type</TableHead>
-              <TableHead className="text-[11px]">Warehouse</TableHead>
-              <TableHead className="text-[11px] text-right">Total</TableHead>
-              <TableHead className="text-[11px] text-right">Paid Amount</TableHead>
-              <TableHead className="text-[11px] text-right">Outstanding Amount</TableHead>
-              <TableHead className="text-[11px]">Status</TableHead>
-              <TableHead className="text-[11px] w-[50px]" />
+            <TableRow className="bg-muted/40 hover:bg-muted/40">
+              <Th>Invoice</Th>
+              <SortTh label="Date" column="date" sort={sort} onSort={onSort} />
+              <Th>Customer</Th>
+              <Th>Type</Th>
+              <Th>Order booker</Th>
+              <Th>Salesman</Th>
+              <Th>Warehouse</Th>
+              <SortTh label="Total" column="totalPrice" sort={sort} onSort={onSort} right />
+              <Th right>Paid</Th>
+              <SortTh label="Outstanding" column="outstandingAmount" sort={sort} onSort={onSort} right />
+              <Th>Status</Th>
+              <Th>Due</Th>
+              <TableHead className="sticky right-0 w-[44px] bg-muted"><span className="sr-only">Actions</span></TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -91,6 +106,19 @@ export const InvoiceListTable = ({ invoices }: { invoices: any[] }) => {
               />
             ))}
           </TableBody>
+          {showPageTotals && invoices.length > 0 && (
+            <TableFooter className="bg-muted/40 font-semibold tabular-nums">
+              <TableRow className="hover:bg-muted/40">
+                <TableCell colSpan={7} className="text-xs text-muted-foreground">
+                  Page total ({invoices.length} {invoices.length === 1 ? "row" : "rows"})
+                </TableCell>
+                <TableCell className="text-right">{money(sumOf(invoices, "totalPrice"))}</TableCell>
+                <TableCell className="text-right">{money(sumOf(invoices, "paidAmount"))}</TableCell>
+                <TableCell className="text-right">{money(sumOf(invoices, "outstandingAmount"))}</TableCell>
+                <TableCell colSpan={3} />
+              </TableRow>
+            </TableFooter>
+          )}
         </Table>
       </div>
 
@@ -154,10 +182,45 @@ export const InvoiceListTable = ({ invoices }: { invoices: any[] }) => {
   );
 };
 
-const STATUS_BADGES: Record<string, { label: string; variant: "default" | "destructive" | "outline" }> = {
-  paid: { label: "Paid", variant: "default" },
-  unpaid: { label: "Outstanding", variant: "destructive" },
-  partially_paid: { label: "Partially Paid", variant: "outline" },
+const sumOf = (rows: any[], field: string) =>
+  rows.reduce((total, row) => total + (Number(row[field]) || 0), 0);
+
+const Th = ({ children, right }: { children: React.ReactNode; right?: boolean }) => (
+  <TableHead className={cn("text-xs font-semibold text-muted-foreground", right && "text-right")}>
+    {children}
+  </TableHead>
+);
+
+const SortTh = ({
+  label,
+  column,
+  sort,
+  onSort,
+  right,
+}: {
+  label: string;
+  column: InvoiceSortKey;
+  sort?: Props["sort"];
+  onSort?: Props["onSort"];
+  right?: boolean;
+}) => {
+  if (!onSort) return <Th right={right}>{label}</Th>;
+  const active = sort?.by === column;
+  return (
+    <TableHead className={cn(right && "text-right")} aria-sort={active ? (sort?.order === "asc" ? "ascending" : "descending") : "none"}>
+      <button
+        type="button"
+        onClick={() => onSort(column)}
+        className={cn(
+          "inline-flex items-center gap-1 text-xs font-semibold hover:text-foreground",
+          active ? "text-foreground" : "text-muted-foreground",
+        )}
+      >
+        {label}
+        <span aria-hidden="true" className="w-3">{active ? (sort?.order === "asc" ? "↑" : "↓") : ""}</span>
+      </button>
+    </TableHead>
+  );
 };
 
 const InvoiceRow = ({
@@ -171,13 +234,12 @@ const InvoiceRow = ({
   onPrint: (id: string) => void;
   onDelete: (id: string) => void;
 }) => {
-  const outstandingAmount = Number(invoice.outstandingAmount);
-  const paidAmount = Number(invoice.paidAmount);
-  const status = STATUS_BADGES[invoice.paymentStatus] ?? { label: "Unknown", variant: "outline" as const };
+  const state = invoicePaymentState(invoice);
+  const isDistributor = invoice.customer?.customerType === "distributor";
 
   return (
-    <TableRow className="group">
-      <TableCell className="text-sm font-mono font-medium text-primary">
+    <TableRow>
+      <TableCell className="font-mono text-xs whitespace-nowrap">
         <Link
           to="/sales/invoices/$invoiceId"
           params={{ invoiceId: invoice.id }}
@@ -186,49 +248,42 @@ const InvoiceRow = ({
           {invoice.invoiceNumber || "—"}
         </Link>
       </TableCell>
-      <TableCell className="text-sm tabular-nums">
-        {format(new Date(invoice.date), "dd MMM yyyy")}
+      <TableCell className="whitespace-nowrap tabular-nums">
+        {format(new Date(invoice.date), "dd MMM yy")}
       </TableCell>
       <TableCell>
-        <div className="flex flex-col">
-          <span className="font-medium text-sm">
-            {invoice.customer?.name || "Walk-in Customer"}
-          </span>
-          {invoice.customer?.mobileNumber && (
-            <span className="text-[10px] text-muted-foreground">{invoice.customer.mobileNumber}</span>
-          )}
-        </div>
-      </TableCell>
-      <TableCell>
-        <InvoiceTypeBadge customerType={invoice.customer?.customerType || "retailer"} />
-      </TableCell>
-      <TableCell className="text-sm text-muted-foreground">
-        {invoice.warehouse?.name || "—"}
-      </TableCell>
-      <TableCell className="text-sm tabular-nums text-right font-semibold">
-        {PKR(Number(invoice.totalPrice))}
-      </TableCell>
-      <TableCell className={cn(
-        "text-sm tabular-nums text-right",
-        paidAmount > 0 ? "text-green-600" : "text-muted-foreground"
-      )}>
-        {PKR(paidAmount)}
-      </TableCell>
-      <TableCell className="text-sm tabular-nums text-right">
-        {outstandingAmount > 0 ? (
-          <Badge variant="destructive" className="tabular-nums text-[10px] font-semibold">
-            {PKR(outstandingAmount)}
-          </Badge>
-        ) : (
-          <span className="text-green-600 text-xs">Settled</span>
+        <div className="font-medium">{invoice.customer?.name || "Walk-in Customer"}</div>
+        {invoice.customer?.city && (
+          <div className="text-xs text-muted-foreground">{invoice.customer.city}</div>
         )}
       </TableCell>
-      <TableCell>
-        <Badge variant={status.variant} className="capitalize text-[10px]">
-          {status.label}
-        </Badge>
+      <TableCell className="text-muted-foreground">{isDistributor ? "Distributor" : "General"}</TableCell>
+      <TableCell className="text-muted-foreground">{invoice.orderBooker?.name || "—"}</TableCell>
+      <TableCell className="text-muted-foreground">{invoice.salesman?.name || "—"}</TableCell>
+      <TableCell className="text-muted-foreground whitespace-nowrap">{invoice.warehouse?.name || "—"}</TableCell>
+      <TableCell className="text-right tabular-nums font-medium">{money(Number(invoice.totalPrice) || 0)}</TableCell>
+      <TableCell className="text-right tabular-nums text-muted-foreground">{money(Number(invoice.paidAmount) || 0)}</TableCell>
+      <TableCell className="text-right tabular-nums">{state.outstanding > 0 ? money(state.outstanding) : "—"}</TableCell>
+      <TableCell
+        className={cn(
+          "whitespace-nowrap",
+          state.overdue && "font-semibold text-destructive",
+          state.label === "Paid" && "text-muted-foreground",
+        )}
+      >
+        {state.label}
       </TableCell>
-      <TableCell>
+      <TableCell className={cn("whitespace-nowrap", state.overdue ? "text-destructive" : "text-muted-foreground")}>
+        {state.outstanding > 0 && state.due ? (
+          <>
+            <div>{format(state.due, "dd MMM yy")}</div>
+            {state.overdue && <div className="text-xs">{state.daysLate}d late</div>}
+          </>
+        ) : (
+          "—"
+        )}
+      </TableCell>
+      <TableCell className="sticky right-0 bg-background text-right">
         <InvoiceActionsMenu
           onView={() => onView(invoice.id)}
           onPrint={() => onPrint(invoice.id)}
