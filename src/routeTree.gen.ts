@@ -41,6 +41,7 @@ import { Route as ProtectedSalesPeopleIndexRouteImport } from './routes/_protect
 import { Route as ProtectedSalesOverviewIndexRouteImport } from './routes/_protected/sales/overview/index'
 import { Route as ProtectedSalesOrdersIndexRouteImport } from './routes/_protected/sales/orders/index'
 import { Route as ProtectedSalesNewInvoiceIndexRouteImport } from './routes/_protected/sales/new-invoice/index'
+import { Route as ProtectedSalesInvoicesIndexRouteImport } from './routes/_protected/sales/invoices/index'
 import { Route as ProtectedSalesCustomersIndexRouteImport } from './routes/_protected/sales/customers/index'
 import { Route as ProtectedSalesConfigurationsIndexRouteImport } from './routes/_protected/sales/configurations/index'
 import { Route as ProtectedReportsSalesIndexRouteImport } from './routes/_protected/reports/sales/index'
@@ -278,6 +279,12 @@ const ProtectedSalesNewInvoiceIndexRoute =
   ProtectedSalesNewInvoiceIndexRouteImport.update({
     id: '/sales/new-invoice/',
     path: '/sales/new-invoice/',
+    getParentRoute: () => ProtectedRouteRoute,
+  } as any)
+const ProtectedSalesInvoicesIndexRoute =
+  ProtectedSalesInvoicesIndexRouteImport.update({
+    id: '/sales/invoices/',
+    path: '/sales/invoices/',
     getParentRoute: () => ProtectedRouteRoute,
   } as any)
 const ProtectedSalesCustomersIndexRoute =
@@ -738,6 +745,7 @@ export interface FileRoutesByFullPath {
   '/reports/sales/': typeof ProtectedReportsSalesIndexRoute
   '/sales/configurations/': typeof ProtectedSalesConfigurationsIndexRoute
   '/sales/customers/': typeof ProtectedSalesCustomersIndexRoute
+  '/sales/invoices/': typeof ProtectedSalesInvoicesIndexRoute
   '/sales/new-invoice/': typeof ProtectedSalesNewInvoiceIndexRoute
   '/sales/orders/': typeof ProtectedSalesOrdersIndexRoute
   '/sales/overview/': typeof ProtectedSalesOverviewIndexRoute
@@ -834,6 +842,7 @@ export interface FileRoutesByTo {
   '/reports/sales': typeof ProtectedReportsSalesIndexRoute
   '/sales/configurations': typeof ProtectedSalesConfigurationsIndexRoute
   '/sales/customers': typeof ProtectedSalesCustomersIndexRoute
+  '/sales/invoices': typeof ProtectedSalesInvoicesIndexRoute
   '/sales/new-invoice': typeof ProtectedSalesNewInvoiceIndexRoute
   '/sales/orders': typeof ProtectedSalesOrdersIndexRoute
   '/sales/overview': typeof ProtectedSalesOverviewIndexRoute
@@ -934,6 +943,7 @@ export interface FileRoutesById {
   '/_protected/reports/sales/': typeof ProtectedReportsSalesIndexRoute
   '/_protected/sales/configurations/': typeof ProtectedSalesConfigurationsIndexRoute
   '/_protected/sales/customers/': typeof ProtectedSalesCustomersIndexRoute
+  '/_protected/sales/invoices/': typeof ProtectedSalesInvoicesIndexRoute
   '/_protected/sales/new-invoice/': typeof ProtectedSalesNewInvoiceIndexRoute
   '/_protected/sales/orders/': typeof ProtectedSalesOrdersIndexRoute
   '/_protected/sales/overview/': typeof ProtectedSalesOverviewIndexRoute
@@ -1033,6 +1043,7 @@ export interface FileRouteTypes {
     | '/reports/sales/'
     | '/sales/configurations/'
     | '/sales/customers/'
+    | '/sales/invoices/'
     | '/sales/new-invoice/'
     | '/sales/orders/'
     | '/sales/overview/'
@@ -1129,6 +1140,7 @@ export interface FileRouteTypes {
     | '/reports/sales'
     | '/sales/configurations'
     | '/sales/customers'
+    | '/sales/invoices'
     | '/sales/new-invoice'
     | '/sales/orders'
     | '/sales/overview'
@@ -1228,6 +1240,7 @@ export interface FileRouteTypes {
     | '/_protected/reports/sales/'
     | '/_protected/sales/configurations/'
     | '/_protected/sales/customers/'
+    | '/_protected/sales/invoices/'
     | '/_protected/sales/new-invoice/'
     | '/_protected/sales/orders/'
     | '/_protected/sales/overview/'
@@ -1493,6 +1506,13 @@ declare module '@tanstack/react-router' {
       path: '/sales/new-invoice'
       fullPath: '/sales/new-invoice/'
       preLoaderRoute: typeof ProtectedSalesNewInvoiceIndexRouteImport
+      parentRoute: typeof ProtectedRouteRoute
+    }
+    '/_protected/sales/invoices/': {
+      id: '/_protected/sales/invoices/'
+      path: '/sales/invoices'
+      fullPath: '/sales/invoices/'
+      preLoaderRoute: typeof ProtectedSalesInvoicesIndexRouteImport
       parentRoute: typeof ProtectedRouteRoute
     }
     '/_protected/sales/customers/': {
@@ -2058,6 +2078,7 @@ interface ProtectedRouteRouteChildren {
   ProtectedOrderBookerTripsIndexRoute: typeof ProtectedOrderBookerTripsIndexRoute
   ProtectedSalesConfigurationsIndexRoute: typeof ProtectedSalesConfigurationsIndexRoute
   ProtectedSalesCustomersIndexRoute: typeof ProtectedSalesCustomersIndexRoute
+  ProtectedSalesInvoicesIndexRoute: typeof ProtectedSalesInvoicesIndexRoute
   ProtectedSalesNewInvoiceIndexRoute: typeof ProtectedSalesNewInvoiceIndexRoute
   ProtectedSalesOrdersIndexRoute: typeof ProtectedSalesOrdersIndexRoute
   ProtectedSalesOverviewIndexRoute: typeof ProtectedSalesOverviewIndexRoute
@@ -2150,6 +2171,7 @@ const ProtectedRouteRouteChildren: ProtectedRouteRouteChildren = {
   ProtectedSalesConfigurationsIndexRoute:
     ProtectedSalesConfigurationsIndexRoute,
   ProtectedSalesCustomersIndexRoute: ProtectedSalesCustomersIndexRoute,
+  ProtectedSalesInvoicesIndexRoute: ProtectedSalesInvoicesIndexRoute,
   ProtectedSalesNewInvoiceIndexRoute: ProtectedSalesNewInvoiceIndexRoute,
   ProtectedSalesOrdersIndexRoute: ProtectedSalesOrdersIndexRoute,
   ProtectedSalesOverviewIndexRoute: ProtectedSalesOverviewIndexRoute,

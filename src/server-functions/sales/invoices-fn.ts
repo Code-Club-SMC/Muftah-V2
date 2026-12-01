@@ -55,6 +55,7 @@ import {
   isNull,
   inArray,
   notInArray,
+  ne,
 } from "drizzle-orm";
 import {
   createInvoiceSchema,
@@ -92,6 +93,24 @@ const buildStatusCondition = (status: string): SQL | undefined => {
   }
   if (status === "partial") return eq(invoices.paymentStatus, "partially_paid");
   return undefined;
+};
+
+// ── Helper: invoice type filter ────────────────────────────────────────────
+// A subquery on customers, so it also works in relational queries that do not
+// join customers. "retailer" means a General invoice: any non-distributor customer.
+const buildCustomerTypeCondition = (
+  db: typeof import("@/db").db,
+  customerType: "distributor" | "retailer",
+): SQL => {
+  const customerIds = db
+    .select({ id: customers.id })
+    .from(customers)
+    .where(
+      customerType === "distributor"
+        ? eq(customers.customerType, "distributor")
+        : ne(customers.customerType, "distributor"),
+    );
+  return inArray(invoices.customerId, customerIds);
 };
 
 const roundMoney = (value: number) => Number(value.toFixed(2));
@@ -715,9 +734,9 @@ export const getInvoicesFn = createServerFn()
     const statusCondition = buildStatusCondition(data.status ?? "");
     if (statusCondition) conditions.push(statusCondition);
 
-    // Customer type filter (requires join)
+    // Customer type filter
     if (data.customerType) {
-      conditions.push(eq(customers.customerType, data.customerType));
+      conditions.push(buildCustomerTypeCondition(db, data.customerType));
     }
 
     // Warehouse filter
@@ -862,7 +881,7 @@ export const getInvoiceStatsFn = createServerFn()
     if (statusCondition) conditions.push(statusCondition);
 
     if (data.customerType) {
-      conditions.push(eq(customers.customerType, data.customerType));
+      conditions.push(buildCustomerTypeCondition(db, data.customerType));
     }
 
     if (data.warehouseId) {

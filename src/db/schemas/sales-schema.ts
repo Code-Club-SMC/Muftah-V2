@@ -182,10 +182,23 @@ export const invoices = pgTable(
       (): AnyPgColumn => offlineSalesInvoiceSlots.id,
       { onDelete: "restrict" },
     ),
+    // Distributor invoices only. P.V No is the distributor's own running number
+    // (never resets). M.Bill No is the running number of all distributor
+    // invoices in one FBR fiscal year (July to June), stored with that year's
+    // starting calendar year (July 2026 - June 2027 is 2026).
+    pvNumber: integer("pv_number"),
+    mBillNumber: integer("m_bill_number"),
+    mBillFiscalYear: integer("m_bill_fiscal_year"),
     ...timestamps,
   },
   (table) => ({
     statusDateIdx: index("idx_invoices_status_date").on(table.status, table.date),
+    pvNumberUnique: uniqueIndex("invoices_customer_pv_number_unique")
+      .on(table.customerId, table.pvNumber)
+      .where(sql`${table.pvNumber} is not null`),
+    mBillNumberUnique: uniqueIndex("invoices_fiscal_year_m_bill_number_unique")
+      .on(table.mBillFiscalYear, table.mBillNumber)
+      .where(sql`${table.mBillNumber} is not null`),
     orderBookerIdx: index("idx_invoices_order_booker").on(table.orderBookerId),
     invoiceNumberUnique: uniqueIndex("invoices_invoice_number_unique").on(
       table.invoiceNumber,

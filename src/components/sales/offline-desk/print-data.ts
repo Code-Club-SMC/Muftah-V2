@@ -158,10 +158,12 @@ export function buildOfflinePrintData(
           mob: "",
         },
         date: longDate(entry.saleDate),
-        estNo: entry.invoiceNumber,
+        // Est. # is the order booker's own bill number; a direct sale has none.
+        estNo: entry.billNumber ?? "—",
         docNo: entry.invoiceNumber,
+        // P.V No and M.Bill No are given when the offline invoice posts.
         pvNo: "—",
-        mBillNo: entry.invoiceNumber,
+        mBillNo: "—",
         transporter: "Factory F01",
         biltyNo: "—",
         dispDate: `disp ${shortDate(entry.saleDate)}`,

@@ -12,7 +12,7 @@ function sha256(path: string) {
 describe("invoice print layout preservation", () => {
   it("preserves the distributor invoice source exactly", () => {
     expect(sha256("src/components/sales/distributor-invoice.tsx")).toBe(
-      "c3673b59634a9faf16526f0d0877cb22c61241d706c1c9b71205a5a03751da78",
+      "396b6e7910f33cdbaeb60be71d525ab729f4a165e97e320717e0cbd1e860d93f",
     );
   });
 

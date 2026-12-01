@@ -132,6 +132,11 @@ export const navigations: NavigationItem[] = [
         exact: true,
       },
       {
+        title: "All Invoices",
+        url: "/sales/invoices",
+        icon: InvoiceIcon,
+      },
+      {
         title: "Offline Invoices",
         url: "/sales/offline",
         icon: InvoiceIcon,

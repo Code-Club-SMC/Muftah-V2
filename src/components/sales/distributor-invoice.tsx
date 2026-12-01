@@ -74,6 +74,13 @@ const OUTER = "1px solid #999";
 const INNER = "1px solid #ccc";
 const CELL_PAD = "3px 6px";
 const FONT_SZ = 11;
+// Same header and footer colour as the General invoice.
+const YELLOW = "#FFC000";
+const COMPANY_NAME = "MUFTAH CHEMICAL PVT LTD";
+const COMPANY_ADDRESS = "Dagi Jadeed, Nowshera, KPK, Pakistan";
+const COMPANY_CONTACT = "Phone: +92 300 9040816, Email: swash.detergents@gmail.com";
+const SIGN_BLOCKS = ["Company Signature & Stamp", "Customer Signature & Stamp"];
+const FOOTER_TEXT = "Thank you for being a part of our journey.";
 
 const th: React.CSSProperties = {
     padding: CELL_PAD,
@@ -171,15 +178,17 @@ export const DistributorInvoiceView = ({
 <html>
 <head>
 <meta charset="utf-8"/>
-<title>${invoice.companyName} – ${invoice.docType}</title>
+<title>${invoice.docType} #${invoice.docNo} – Muftah Chemical Pvt Ltd</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box;}
 body{font-family:Arial,sans-serif;font-size:11px;color:#111;background:#fff;}
 @media print{@page{margin:10mm;size:A4 landscape;}}
 .wrap{max-width:1000px;margin:0 auto;padding:20px 24px;}
-.top-hdr{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px;}
-.co-name{font-size:14px;font-weight:800;}
-.doc-type{font-size:13px;font-weight:700;text-align:right;}
+.co-hdr{background:${YELLOW};padding:8px 12px;display:flex;justify-content:space-between;align-items:center;border:1px solid #999;margin-bottom:10px;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
+.co-left{display:flex;align-items:center;gap:10px;}
+.co-name{font-size:22px;font-weight:900;letter-spacing:.5px;color:#111;}
+.co-sub{font-size:10px;color:#222;margin-top:2px;}
+.doc-type{font-size:15px;font-weight:800;text-align:right;}
 .info-row{display:flex;gap:12px;margin-bottom:10px;}
 .party-box,.doc-box{border:1px solid #999;padding:7px 10px;font-size:11px;line-height:1.7;}
 .party-box{flex:1.2;}
@@ -196,13 +205,25 @@ td{padding:3px 6px;font-size:11px;border:1px solid #ccc;vertical-align:middle;}
 .sum-right{font-size:11px;line-height:1.9;text-align:right;white-space:nowrap;}
 .sum-right .row{display:flex;justify-content:space-between;gap:40px;}
 .grand{font-weight:800;font-size:12px;border-top:1px solid #999;padding-top:2px;margin-top:2px;}
+.sigs{display:flex;justify-content:space-between;gap:40px;padding:24px 20px 0;}
+.sig-blk{width:260px;text-align:center;}
+.stamp-box{height:80px;border:1px dashed #999;margin-bottom:6px;}
+.sig-line{border-top:1px solid #111;padding-top:4px;font-size:11px;font-weight:700;}
+.footer{background:${YELLOW};text-align:center;font-weight:800;font-size:13px;padding:8px;margin-top:16px;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
 </style>
 </head>
 <body>
 <div class="wrap">
 
-  <div class="top-hdr">
-    <div class="co-name">${invoice.companyName}</div>
+  <div class="co-hdr">
+    <div class="co-left">
+      <img src="/company-logo.svg" alt="Muftah" style="width:50px;height:50px;object-fit:contain;"/>
+      <div>
+        <div class="co-name">${COMPANY_NAME}</div>
+        <div class="co-sub">${COMPANY_ADDRESS}</div>
+        <div class="co-sub">${COMPANY_CONTACT}</div>
+      </div>
+    </div>
     <div class="doc-type">${invoice.docType}</div>
   </div>
 
@@ -271,6 +292,12 @@ td{padding:3px 6px;font-size:11px;border:1px solid #ccc;vertical-align:middle;}
       <div class="grand"><span class="lbl">Grand Total</span> : &nbsp;${fmtD(grandTotal)}</div>
     </div>
   </div>
+
+  <div class="sigs">
+    ${SIGN_BLOCKS.map((label) => `<div class="sig-blk"><div class="stamp-box"></div><div class="sig-line">${label}</div></div>`).join("")}
+  </div>
+
+  <div class="footer">${FOOTER_TEXT}</div>
 </div>
 </body>
 </html>`);
@@ -292,10 +319,31 @@ td{padding:3px 6px;font-size:11px;border:1px solid #ccc;vertical-align:middle;}
 
             <div ref={printRef} style={{ padding: "20px 24px" }}>
 
-                {/* ── Top header: company name + doc type ── */}
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 10 }}>
-                    <div style={{ fontSize: 14, fontWeight: 800 }}>{invoice.companyName}</div>
-                    <div style={{ fontSize: 13, fontWeight: 700 }}>{invoice.docType}</div>
+                {/* ── Company header (same yellow bar as the General invoice) ── */}
+                <div style={{
+                    background: YELLOW,
+                    padding: "8px 12px",
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    border: OUTER,
+                    marginBottom: 10,
+                    WebkitPrintColorAdjust: "exact",
+                    printColorAdjust: "exact" as never,
+                }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                        <img
+                            src="/company-logo.svg"
+                            alt="Muftah"
+                            style={{ width: 50, height: 50, objectFit: "contain" }}
+                        />
+                        <div>
+                            <div style={{ fontSize: 22, fontWeight: 900, letterSpacing: 0.5 }}>{COMPANY_NAME}</div>
+                            <div style={{ fontSize: 10, color: "#222", marginTop: 2 }}>{COMPANY_ADDRESS}</div>
+                            <div style={{ fontSize: 10, color: "#222" }}>{COMPANY_CONTACT}</div>
+                        </div>
+                    </div>
+                    <div style={{ fontSize: 15, fontWeight: 800 }}>{invoice.docType}</div>
                 </div>
 
                 {/* ── Party info + Doc info side by side ── */}
@@ -423,6 +471,32 @@ td{padding:3px 6px;font-size:11px;border:1px solid #ccc;vertical-align:middle;}
                         </div>
                     </div>
 
+                </div>
+
+                {/* ── Signature & stamp: company and customer ── */}
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 40, padding: "24px 20px 0" }}>
+                    {SIGN_BLOCKS.map((label) => (
+                        <div key={label} style={{ width: 260, textAlign: "center" }}>
+                            <div style={{ height: 80, border: "1px dashed #999", marginBottom: 6 }}></div>
+                            <div style={{ borderTop: "1px solid #111", paddingTop: 4, fontSize: FONT_SZ, fontWeight: 700 }}>
+                                {label}
+                            </div>
+                        </div>
+                    ))}
+                </div>
+
+                {/* ── Footer ── */}
+                <div style={{
+                    background: YELLOW,
+                    textAlign: "center",
+                    fontWeight: 800,
+                    fontSize: 13,
+                    padding: 8,
+                    marginTop: 16,
+                    WebkitPrintColorAdjust: "exact",
+                    printColorAdjust: "exact" as never,
+                }}>
+                    {FOOTER_TEXT}
                 </div>
             </div>{/* /printRef */}
         </div>

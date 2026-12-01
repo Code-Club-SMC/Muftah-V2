@@ -1,52 +1,26 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { Suspense, useState, useCallback, useMemo, useEffect, useRef } from "react";
+import { Suspense, useState, useMemo, useEffect, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { GenericLoader } from "@/components/custom/generic-loader";
-import { invoicesKeys, useGetInvoices, useDeleteInvoice } from "@/hooks/sales/use-invoices";
+import { invoicesKeys, useGetInvoices } from "@/hooks/sales/use-invoices";
 import { getInvoicesFn } from "@/server-functions/sales/invoices-fn";
 import { getOrderForInvoiceFn } from "@/server-functions/sales/orders-fn";
 import { Separator } from "@/components/ui/separator";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  Table,
-  TableHeader,
-  TableBody,
-  TableHead,
-  TableRow,
-  TableCell,
-} from "@/components/ui/table";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
-import { DatePickerWithRange } from "@/components/custom/date-range-picker";
-import { type DateRange } from "react-day-picker";
-import { ReceiptText, Trash2, Loader2, Search, X, SlidersHorizontal, Store, Truck } from "lucide-react";
-import { format, subDays } from "date-fns";
-import { cn } from "@/lib/utils";
-import { InvoiceKpiCards } from "@/components/sales/invoice-kpi-cards";
-import { InvoicePagination } from "@/components/sales/invoice-pagination";
-import { InvoiceDetailSheet } from "@/components/sales/invoice-detail-sheet";
-import { InvoicePrintDialog } from "@/components/sales/invoice-print-dialog";
+import { ArrowRight, ReceiptText, Store, Truck } from "lucide-react";
 import { CreateInvoiceSheet } from "@/components/sales/create-invoice-sheet";
-import { InvoiceActionsMenu } from "@/components/sales/invoice-actions-menu";
-import { InvoiceTypeBadge } from "@/components/sales/invoice-type-badge";
+import { InvoiceListTable } from "@/components/sales/invoice-list-table";
 import { GenericEmpty } from "@/components/custom/empty";
 import { InvoicesEmptyIllustration } from "@/components/illustrations/InvoicesEmptyIllustration";
-import { SalesEmptyIllustration } from "@/components/illustrations/SalesEmptyIllustration";
-import { useQueryClient } from "@tanstack/react-query";
 
-const PKR = (v: number) =>
-  `PKR ${v.toLocaleString("en-PK", { minimumFractionDigits: 2 })}`;
+// The New Invoice page lists only the latest invoices; the full, filterable
+// list lives on the All Invoices page.
+const RECENT_INVOICES_PARAMS = {
+  page: 1,
+  limit: 10,
+  sortBy: "createdAt" as const,
+  sortOrder: "desc" as const,
+};
 
 const roundMoney = (value: number) => Number(value.toFixed(2));
 
@@ -181,16 +155,9 @@ export const Route = createFileRoute("/_protected/sales/new-invoice/")({
     orderId: (typeof search.orderId === "string" ? search.orderId : undefined) as string | undefined,
   }),
   loader: async ({ context }) => {
-    const now = new Date();
-    const defaultParams = {
-      page: 1,
-      limit: 10,
-      dateFrom: format(subDays(now, 7), "yyyy-MM-dd"),
-      dateTo: format(now, "yyyy-MM-dd"),
-    };
     void context.queryClient.prefetchQuery({
-      queryKey: invoicesKeys.list(defaultParams),
-      queryFn: () => getInvoicesFn({ data: defaultParams }),
+      queryKey: invoicesKeys.list(RECENT_INVOICES_PARAMS),
+      queryFn: () => getInvoicesFn({ data: RECENT_INVOICES_PARAMS }),
     });
   },
   component: InvoicesPage,
@@ -216,32 +183,13 @@ function InvoicesPage() {
 }
 
 function InvoicesContent() {
-  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { orderId } = Route.useSearch();
   const autoOpenedOrderIdRef = useRef<string | null>(null);
-  const [page, setPage] = useState(1);
-  const [limit, setLimit] = useState(10);
-
-  // Date range — defaults to last 7 days
-  const [dateRange, setDateRange] = useState<DateRange>({
-    from: subDays(new Date(), 7),
-    to: new Date(),
-  });
-
-  // Invoice number search — raw input vs committed (only committed triggers fetch)
-  const [searchInput, setSearchInput] = useState("");
-  const [committedSearch, setCommittedSearch] = useState("");
 
   const [createSheetOpen, setCreateSheetOpen] = useState(false);
   const [sheetCustomerType, setSheetCustomerType] = useState<"distributor" | "retailer" | "wholesaler">("retailer");
   const [sheetLocked, setSheetLocked] = useState(false);
-  const [detailInvoiceId, setDetailInvoiceId] = useState<string | null>(null);
-  const [detailSheetOpen, setDetailSheetOpen] = useState(false);
-  const [printInvoiceId, setPrintInvoiceId] = useState<string | null>(null);
-  const [printOpen, setPrintOpen] = useState(false);
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
 
   // Fetch order data when converting an order to an invoice
   const { data: orderConversionData } = useQuery({
@@ -308,152 +256,25 @@ function InvoicesContent() {
     };
   }, [orderConversionData]);
 
-  const deleteInvoice = useDeleteInvoice();
-
-  const dateFrom = dateRange.from ? format(dateRange.from, "yyyy-MM-dd") : undefined;
-  const dateTo = dateRange.to ? format(dateRange.to, "yyyy-MM-dd") : undefined;
-
-  const hasFilters = !!committedSearch;
-
-  const { data } = useGetInvoices({
-    page,
-    limit,
-    dateFrom,
-    dateTo,
-    search: committedSearch || undefined,
-    sortBy: "createdAt",
-    sortOrder: "desc",
-  });
-
+  const { data } = useGetInvoices(RECENT_INVOICES_PARAMS);
   const invoices = data?.data || [];
-  const pageCount = data?.pageCount || 1;
-  const total = data?.total || 0;
 
-  const handleSearch = useCallback(() => {
-    setCommittedSearch(searchInput.trim());
-    setPage(1);
-  }, [searchInput]);
-
-  const handleSearchKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (e.key === "Enter") handleSearch();
-    },
-    [handleSearch],
-  );
-
-  const handleClearSearch = useCallback(() => {
-    setSearchInput("");
-    setCommittedSearch("");
-    setPage(1);
-  }, []);
-
-  const handleView = useCallback((id: string) => {
-    setDetailInvoiceId(id);
-    setDetailSheetOpen(true);
-  }, []);
-
-  const handlePrint = useCallback((id: string) => {
-    setPrintInvoiceId(id);
-    setPrintOpen(true);
-  }, []);
-
-  const handleDeleteRequest = useCallback((id: string) => {
-    setDeleteConfirmId(id);
-  }, []);
-
-  const handleDeleteConfirm = useCallback(async () => {
-    if (!deleteConfirmId) return;
-    setIsDeleting(true);
-    try {
-      await deleteInvoice.mutateAsync(deleteConfirmId);
-      queryClient.invalidateQueries({ queryKey: invoicesKeys.list({ page, limit }) });
-      queryClient.invalidateQueries({ queryKey: invoicesKeys.stats() });
-    } finally {
-      setIsDeleting(false);
-      setDeleteConfirmId(null);
-    }
-  }, [deleteConfirmId, deleteInvoice, queryClient, page, limit]);
-
-  const handleDetailPrint = useCallback((invId: string) => {
-    setPrintInvoiceId(invId);
-    setPrintOpen(true);
-    setDetailSheetOpen(false);
-  }, []);
+  const openGeneralInvoice = () => {
+    setSheetCustomerType("retailer");
+    setSheetLocked(false);
+    setCreateSheetOpen(true);
+  };
 
   return (
     <div className="space-y-5">
-      {/* KPI Cards — scoped to current date range */}
-      <InvoiceKpiCards
-        filters={{ dateFrom, dateTo }}
-      />
-
-      {/* Filter bar */}
-      <div className="flex flex-wrap items-end gap-3 bg-muted/20 p-4 rounded-xl border">
-        <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground self-end mb-2">
-          <SlidersHorizontal className="size-3.5" />
-          Filters
-        </div>
-
-        {/* Date range */}
-        <div className="space-y-1.5">
-          <Label className="text-xs text-muted-foreground">Date Range</Label>
-          <DatePickerWithRange
-            date={dateRange}
-            onDateChange={(d) => {
-              setDateRange(d ?? { from: subDays(new Date(), 7), to: new Date() });
-              setPage(1);
-            }}
-            className="w-64"
-          />
-        </div>
-
-        {/* Invoice number search */}
-        <div className="space-y-1.5">
-          <Label className="text-xs text-muted-foreground">Invoice No.</Label>
-          <div className="flex items-center gap-2">
-            <Input
-              placeholder="e.g. INV-42"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              onKeyDown={handleSearchKeyDown}
-              className="w-36 h-9 text-sm font-mono"
-            />
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={handleSearch}
-              className="h-9 gap-1.5 px-3"
-            >
-              <Search className="size-3.5" />
-              Search
-            </Button>
-          </div>
-        </div>
-
-        {hasFilters && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleClearSearch}
-            className="gap-1.5 text-muted-foreground hover:text-foreground h-9 self-end"
-          >
-            <X className="size-3.5" />
-            Clear
-          </Button>
-        )}
-      </div>
-
-      {/* Header + Create button */}
-      <div className="flex items-center justify-between">
+      {/* Header + Create buttons */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <ReceiptText className="size-4" />
-          <span>
-            {total} invoice{total !== 1 ? "s" : ""}
-            {hasFilters && " (filtered)"}
-          </span>
+          <span>Recent invoices (latest 10)</span>
         </div>
         <div className="flex items-center gap-2">
-          <Button onClick={() => { setSheetCustomerType("retailer"); setSheetLocked(false); setCreateSheetOpen(true); }} size="sm" className="gap-2">
+          <Button onClick={openGeneralInvoice} size="sm" className="gap-2">
             <Store className="size-4" />
             New General Invoice
           </Button>
@@ -464,66 +285,25 @@ function InvoicesContent() {
         </div>
       </div>
 
-      {/* Empty state */}
-      {total === 0 && !hasFilters ? (
+      {invoices.length === 0 ? (
         <GenericEmpty
           icon={InvoicesEmptyIllustration}
-          title="No Invoices Found"
-          description="No invoices found for the selected period."
+          title="No Invoices Yet"
+          description="Invoices you create will show up here."
           ctaText="Create Invoice"
-          onAddChange={() => { setSheetCustomerType("retailer"); setSheetLocked(false); setCreateSheetOpen(true); }}
-        />
-      ) : total === 0 && hasFilters ? (
-        <GenericEmpty
-          className="py-12"
-          icon={SalesEmptyIllustration}
-          title="No Results Found"
-          description="No invoices matched your search. Try a different invoice number."
-          ctaText="Clear Search"
-          onAddChange={handleClearSearch}
+          onAddChange={openGeneralInvoice}
         />
       ) : (
         <>
-          {/* Table */}
-          <div className="rounded-xl border border-border/60 bg-card overflow-hidden">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="text-[11px]">Invoice No.</TableHead>
-                  <TableHead className="text-[11px]">Date</TableHead>
-                  <TableHead className="text-[11px]">Customer</TableHead>
-                  <TableHead className="text-[11px]">Type</TableHead>
-                  <TableHead className="text-[11px]">Warehouse</TableHead>
-                  <TableHead className="text-[11px] text-right">Total</TableHead>
-                  <TableHead className="text-[11px] text-right">Paid Amount</TableHead>
-                  <TableHead className="text-[11px] text-right">Outstanding Amount</TableHead>
-                  <TableHead className="text-[11px]">Status</TableHead>
-                  <TableHead className="text-[11px] w-[50px]" />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {invoices.map((inv: any) => (
-                  <InvoiceRow
-                    key={inv.id}
-                    invoice={inv}
-                    onView={handleView}
-                    onPrint={handlePrint}
-                    onDelete={handleDeleteRequest}
-                  />
-                ))}
-              </TableBody>
-            </Table>
+          <InvoiceListTable invoices={invoices} />
+          <div className="flex justify-end">
+            <Button variant="outline" size="sm" className="gap-2" asChild>
+              <Link to="/sales/invoices">
+                View all invoices
+                <ArrowRight className="size-4" />
+              </Link>
+            </Button>
           </div>
-
-          {/* Pagination */}
-          <InvoicePagination
-            page={page}
-            pageCount={pageCount}
-            total={total}
-            limit={limit}
-            onPageChange={setPage}
-            onLimitChange={(l) => { setLimit(l); setPage(1); }}
-          />
         </>
       )}
 
@@ -544,155 +324,6 @@ function InvoicesContent() {
         lockedCustomerType={sheetLocked}
         initialData={invoiceInitialData}
       />
-
-      {/* Detail Sheet */}
-      <InvoiceDetailSheet
-        open={detailSheetOpen}
-        onOpenChange={setDetailSheetOpen}
-        invoiceId={detailInvoiceId}
-        onPrint={() => {
-          if (detailInvoiceId) handleDetailPrint(detailInvoiceId);
-        }}
-      />
-
-      {/* Print Dialog */}
-      <InvoicePrintDialog
-        open={printOpen}
-        onOpenChange={setPrintOpen}
-        invoiceId={printInvoiceId}
-      />
-
-      {/* Delete Confirmation Dialog */}
-      <AlertDialog open={!!deleteConfirmId} onOpenChange={(open) => { if (!open) setDeleteConfirmId(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2">
-              <Trash2 className="size-5 text-destructive" />
-              Delete Invoice?
-            </AlertDialogTitle>
-            <AlertDialogDescription>
-              This will permanently remove the invoice and reverse all associated transactions,
-              including customer ledger entries, wallet credits, and stock deductions. This action cannot be undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleDeleteConfirm}
-              disabled={isDeleting}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {isDeleting ? (
-                <>
-                  <Loader2 className="size-4 mr-1 animate-spin" />
-                  Deleting...
-                </>
-              ) : (
-                <>
-                  <Trash2 className="size-4 mr-1" />
-                  Delete Invoice
-                </>
-              )}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </div>
   );
 }
-
-// ── Memoized row component ──
-const InvoiceRow = ({
-  invoice,
-  onView,
-  onPrint,
-  onDelete,
-}: {
-  invoice: any;
-  onView: (id: string) => void;
-  onPrint: (id: string) => void;
-  onDelete: (id: string) => void;
-}) => {
-  const outstandingAmount = Number(invoice.outstandingAmount);
-  const paidAmount = Number(invoice.paidAmount);
-
-  let statusLabel: string;
-  let statusVariant: "default" | "destructive" | "outline";
-
-  if (invoice.paymentStatus === "paid") {
-    statusLabel = "Paid";
-    statusVariant = "default";
-  } else if (invoice.paymentStatus === "unpaid") {
-    statusLabel = "Outstanding";
-    statusVariant = "destructive";
-  } else if (invoice.paymentStatus === "partially_paid") {
-    statusLabel = "Partially Paid";
-    statusVariant = "outline";
-  } else {
-    statusLabel = "Unknown";
-    statusVariant = "outline";
-  }
-
-  return (
-    <TableRow className="group">
-      <TableCell className="text-sm font-mono font-medium text-primary">
-        <Link
-          to="/sales/invoices/$invoiceId"
-          params={{ invoiceId: invoice.id }}
-          className="hover:underline underline-offset-2"
-        >
-          {invoice.invoiceNumber || "—"}
-        </Link>
-      </TableCell>
-      <TableCell className="text-sm tabular-nums">
-        {format(new Date(invoice.date), "dd MMM yyyy")}
-      </TableCell>
-      <TableCell>
-        <div className="flex flex-col">
-          <span className="font-medium text-sm">
-            {invoice.customer?.name || "Walk-in Customer"}
-          </span>
-          {invoice.customer?.mobileNumber && (
-            <span className="text-[10px] text-muted-foreground">{invoice.customer.mobileNumber}</span>
-          )}
-        </div>
-      </TableCell>
-      <TableCell>
-        <InvoiceTypeBadge customerType={invoice.customer?.customerType || "retailer"} />
-      </TableCell>
-      <TableCell className="text-sm text-muted-foreground">
-        {invoice.warehouse?.name || "—"}
-      </TableCell>
-      <TableCell className="text-sm tabular-nums text-right font-semibold">
-        {PKR(Number(invoice.totalPrice))}
-      </TableCell>
-      <TableCell className={cn(
-        "text-sm tabular-nums text-right",
-        paidAmount > 0 ? "text-green-600" : "text-muted-foreground"
-      )}>
-        {PKR(paidAmount)}
-      </TableCell>
-      <TableCell className="text-sm tabular-nums text-right">
-        {outstandingAmount > 0 ? (
-          <Badge variant="destructive" className="tabular-nums text-[10px] font-semibold">
-            {PKR(outstandingAmount)}
-          </Badge>
-        ) : (
-          <span className="text-green-600 text-xs">Settled</span>
-        )}
-      </TableCell>
-      <TableCell>
-        <Badge variant={statusVariant} className="capitalize text-[10px]">
-          {statusLabel}
-        </Badge>
-      </TableCell>
-      <TableCell>
-        <InvoiceActionsMenu
-          onView={() => onView(invoice.id)}
-          onPrint={() => onPrint(invoice.id)}
-          onDelete={() => onDelete(invoice.id)}
-        />
-      </TableCell>
-    </TableRow>
-  );
-};

@@ -29,6 +29,7 @@ import {
   type InvoicePricingMode,
 } from "@/lib/sales/invoice-line-pricing";
 import { allocateOnlineInvoiceNumber } from "@/lib/sales/invoice-number.server";
+import { assignDistributorBillNumbers } from "@/lib/sales/distributor-bill-numbers.server";
 import {
   assertSettlementDueDate,
   calculateSettlement,
@@ -1053,6 +1054,9 @@ export async function postInvoice(
       offlineSalesSlotId: input.offlineSalesSlotId ?? null,
     })
     .returning();
+
+  // Distributor invoices get their P.V No and M.Bill No in the same transaction.
+  await assignDistributorBillNumbers(tx, invoice.id);
 
   // ── Mark linked order as delivered ───────────────────────────────────
   if (data.orderId && orderBookerId) {

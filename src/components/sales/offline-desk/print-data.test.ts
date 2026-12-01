@@ -70,7 +70,8 @@ describe("offline invoice print data", () => {
     expect(printed.kind).toBe("distributor");
     if (printed.kind !== "distributor") return;
     expect(printed.data.party).toMatchObject({ name: "Ali Traders", address: "Main Road", city: "Lahore", tel: "0300" });
-    expect(printed.data.estNo).toBe("OFF-F01-20261103-001");
+    expect(printed.data.estNo).toBe("—");
+    expect(printed.data.docNo).toBe("OFF-F01-20261103-001");
     expect(printed.data.date).toBe("03-Nov-2026");
     expect(printed.data.items[0]).toMatchObject({ cartonQty: "2-3", schemeCarton: "0-0", cartonRate: 1200, netAmount: 2700 });
     expect(printed.data.freight).toBe(100);

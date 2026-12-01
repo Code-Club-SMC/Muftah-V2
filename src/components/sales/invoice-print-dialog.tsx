@@ -221,10 +221,13 @@ export const buildDistributorData = (inv: any): DistributorInvoiceData => {
       mob: "",
     },
     date: format(new Date(inv.date), "dd-MMM-yyyy"),
-    estNo: inv.invoiceNumber ?? inv.id.slice(-8).toUpperCase(),
+    // Est. # is the sales person's own running number: the order booker's bill number
+    // from the booked order. An invoice made without a booked order has none.
+    estNo: inv.order?.billNumber ?? "—",
     docNo: inv.invoiceNumber ?? inv.id.slice(-8).toUpperCase(),
-    pvNo: "—",
-    mBillNo: inv.invoiceNumber ?? "—",
+    // Distributor's own running number, and the FBR-year running number.
+    pvNo: inv.pvNumber ?? "—",
+    mBillNo: inv.mBillNumber ?? "—",
     transporter: inv.warehouse?.name ?? "—",
     biltyNo: "—",
     dispDate: `disp ${format(new Date(inv.date), "dd-MM-yyyy")}`,
@@ -258,7 +261,7 @@ const buildRetailerData = (inv: any): RetailerInvoiceData => {
       // - Carton order: "N Cartons (M Packs)" — shows carton count and total packs
       // - Loose order: looseUnits directly
       let qty: number | string;
-      if (billedCartons > 0 || discCartons > 0) {
+      if (billedCartons > 0) {
         // Carton-based order
         const billedPacks = packsPerCarton > 0 ? billedCartons * packsPerCarton : billedCartons;
         const discPacks = packsPerCarton > 0 ? discCartons * packsPerCarton : discCartons;
@@ -269,8 +272,8 @@ const buildRetailerData = (inv: any): RetailerInvoiceData => {
             : `${billedCartons} Cartons`);
         qty = cartonLabel;
       } else {
-        // Loose/units order
-        qty = looseUnits;
+        // Loose/units order; free packs from a scheme are shown as "+N".
+        qty = discCartons > 0 ? `${looseUnits}+${discCartons} Packs` : looseUnits;
       }
 
       return {
