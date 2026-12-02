@@ -60,8 +60,8 @@ describe("return lifecycle rules", () => {
   it("converts between cartons and packs", () => {
     expect(unitsOf(2, 3, 4)).toBe(11);
     expect(splitUnits(11, 4)).toEqual({ cartons: 2, loose: 3 });
-    expect(splitUnits(5, 1)).toEqual({ cartons: 5, loose: 0 });
-    expect(splitUnits(5, 0)).toEqual({ cartons: 5, loose: 0 });
+    expect(splitUnits(5, 1)).toEqual({ cartons: 0, loose: 5 });
+    expect(splitUnits(5, 0)).toEqual({ cartons: 0, loose: 5 });
     expect(formatUnits(11, 4)).toBe("11 packs (2 cartons + 3 loose)");
     expect(formatUnits(8, 4)).toBe("8 packs (2 cartons)");
     expect(formatUnits(3, 4)).toBe("3 packs");

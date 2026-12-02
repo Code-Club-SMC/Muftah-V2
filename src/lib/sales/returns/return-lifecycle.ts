@@ -68,8 +68,37 @@ export function unitsOf(cartons: number, loose: number, unitsPerCarton: number):
 }
 
 export function splitUnits(units: number, unitsPerCarton: number): { cartons: number; loose: number } {
-  const size = Math.max(1, unitsPerCarton);
-  return { cartons: Math.floor(units / size), loose: units % size };
+  // A product with no cartons is saved with one pack per "carton": it is all packs.
+  if (!(unitsPerCarton > 1)) return { cartons: 0, loose: units };
+  return { cartons: Math.floor(units / unitsPerCarton), loose: units % unitsPerCarton };
+}
+
+export type ReturnLineMode = "cartons" | "packs" | "mixed";
+
+/**
+ * How a sold line is returned. A line sold in cartons comes back in cartons, a
+ * line sold as loose packs (and every line of a product with no cartons) comes
+ * back in packs. Old lines that hold both keep both.
+ */
+export function returnLineMode(item: {
+  numberOfCartons?: number | null;
+  quantity?: number | null;
+  packsPerCarton?: number | null;
+  actualPackSize?: number | null;
+}): ReturnLineMode {
+  const cartons = Number(item.numberOfCartons || 0);
+  const loose = Number(item.quantity || 0);
+  const size = Number(item.packsPerCarton || item.actualPackSize || 1);
+  if (cartons <= 0 || size <= 1) return "packs";
+  return loose > 0 ? "mixed" : "cartons";
+}
+
+/** "3 cartons", "1 pack", "2 cartons + 4 packs" — never cartons for a product without them. */
+export function formatCartonsAndPacks(units: number, unitsPerCarton: number): string {
+  const { cartons, loose } = splitUnits(units, unitsPerCarton);
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  if (cartons === 0) return plural(loose, "pack");
+  return loose ? `${plural(cartons, "carton")} + ${plural(loose, "pack")}` : plural(cartons, "carton");
 }
 
 export function formatUnits(units: number, unitsPerCarton: number): string {

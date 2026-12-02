@@ -23,7 +23,13 @@ import {
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { useCreateSalesReturn, useReturnReasons } from "@/hooks/sales/use-sales-returns";
-import { requestedUnits, reservedReturnUnits, type ReturnLineQuantities } from "@/lib/sales/returns/return-lifecycle";
+import {
+  formatCartonsAndPacks,
+  requestedUnits,
+  reservedReturnUnits,
+  returnLineMode,
+  type ReturnLineQuantities,
+} from "@/lib/sales/returns/return-lifecycle";
 import { ReturnLifecycleActions, type ReturnLifecycleItem } from "@/components/sales/return-lifecycle-actions";
 import { Field, FieldGroup } from "@/components/ui/field";
 import { useViewerAccess } from "@/hooks/use-viewer-access";
@@ -171,7 +177,10 @@ export function CreateReturnDialog({
     const loose = Number(line.quantityReturned);
     const size = getUnitsPerCarton(item);
     const remaining = item.numberOfCartons * size + item.quantity - (returnedUnitsByItem.get(item.id) ?? 0);
+    const mode = returnLineMode(item);
     return [cartons, loose].every(value => Number.isInteger(value) && value >= 0) &&
+      (mode !== "packs" || cartons === 0) &&
+      (mode !== "cartons" || loose === 0 || Math.max(0, remaining) % size !== 0) &&
       cartons * size + loose <= Math.max(0, remaining) &&
       (!line.editingPrice || line.refundPerUnit === "" || (Number.isFinite(Number(line.refundPerUnit)) && Number(line.refundPerUnit) >= 0));
   });
@@ -372,8 +381,16 @@ export function CreateReturnDialog({
                     const alreadyReservedUnits = returnedUnitsByItem.get(item.id) ?? 0;
                     const remainingUnits = Math.max(0, totalInvoicedUnits - alreadyReservedUnits);
                     const selectedCartons = Number(lines[idx].cartonsReturned) || 0;
-                    const maxCartons = Math.floor(remainingUnits / unitsPerCarton);
-                    const maxLooseUnits = Math.max(0, remainingUnits - (selectedCartons * unitsPerCarton));
+                    // Sold in cartons comes back in cartons; sold loose comes back in packs.
+                    const mode = returnLineMode(item);
+                    const cartonsBlocked = mode === "packs";
+                    // Old part-returns in packs can leave odd packs on a carton line; keep those returnable.
+                    const looseBlocked = mode === "cartons" && remainingUnits % unitsPerCarton === 0;
+                    const maxCartons = cartonsBlocked ? 0 : Math.floor(remainingUnits / unitsPerCarton);
+                    const maxLooseUnits = looseBlocked
+                      ? 0
+                      : Math.max(0, remainingUnits - (selectedCartons * unitsPerCarton));
+                    const invoicedUnits = item.numberOfCartons * unitsPerCarton + item.quantity;
 
                     return (
                       <div
@@ -386,10 +403,12 @@ export function CreateReturnDialog({
                             <p className="text-xs text-muted-foreground">{item.recipe.name}</p>
                           )}
                           <p className="text-xs text-muted-foreground">
-                            Invoiced: {item.numberOfCartons} carton(s), {item.quantity} loose
+                            Invoiced: {mode === "cartons"
+                              ? `${item.numberOfCartons} carton${item.numberOfCartons === 1 ? "" : "s"}`
+                              : formatCartonsAndPacks(invoicedUnits, cartonsBlocked ? 1 : unitsPerCarton)}
                           </p>
                           <p className="text-xs text-emerald-700">
-                            Returnable: {Math.floor(remainingUnits / unitsPerCarton)} carton(s), {remainingUnits % unitsPerCarton} loose
+                            Returnable: {formatCartonsAndPacks(remainingUnits, cartonsBlocked ? 1 : unitsPerCarton)}
                           </p>
                           {remainingUnits === 0 && (selectedCartons > 0 || Number(lines[idx].quantityReturned) > 0) && (
                             <Button
@@ -417,7 +436,8 @@ export function CreateReturnDialog({
                             value={lines[idx].cartonsReturned}
                             onChange={e => setLines(current => current.map((line, index) => index === idx ? { ...line, cartonsReturned: e.target.value } : line))}
                             placeholder="0"
-                            disabled={remainingUnits === 0}
+                            disabled={remainingUnits === 0 || cartonsBlocked}
+                            title={cartonsBlocked ? "Sold as loose packs, so it is returned in packs" : undefined}
                           />
                         </div>
                         <div className="sm:col-span-2 space-y-1">
@@ -432,7 +452,8 @@ export function CreateReturnDialog({
                             value={lines[idx].quantityReturned}
                             onChange={e => setLines(current => current.map((line, index) => index === idx ? { ...line, quantityReturned: e.target.value } : line))}
                             placeholder="0"
-                            disabled={remainingUnits === 0}
+                            disabled={remainingUnits === 0 || looseBlocked}
+                            title={looseBlocked ? "Sold in cartons, so it is returned in cartons" : undefined}
                           />
                         </div>
                         <div className="sm:col-span-4 space-y-1">

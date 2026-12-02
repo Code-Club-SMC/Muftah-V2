@@ -1,7 +1,7 @@
 import { useForm, useStore } from "@tanstack/react-form";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { Loader2, ArrowRightLeft } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { getMaterialsFn } from "@/server-functions/inventory/get-materials-fn";
 import { getProductsFn } from "@/server-functions/inventory/get-products-fn";
 import { ResponsiveDialog } from "../custom/responsive-dialog";
@@ -122,6 +122,16 @@ export const TransferStockDialog = ({
   const pickKey = [fromWarehouseId, materialType, materialId, quantity].join("|");
   const lotPicks = pickState.key === pickKey ? pickState.picks : [];
   const setLotPicks = (picks: LotPick[]) => setPickState({ key: pickKey, picks });
+  // A finished product with no cartons moves as loose packs only.
+  const selectedRecipe = !isRaw
+    ? (availableMaterials as { id: string; containersPerCarton?: number | null; cartonPackagingId?: string | null }[])
+        .find((m) => m.id === materialId)
+    : undefined;
+  const finishedLooseOnly = !!selectedRecipe &&
+    !(selectedRecipe.cartonPackagingId && Number(selectedRecipe.containersPerCarton ?? 0) > 0);
+  useEffect(() => {
+    if (finishedLooseOnly) form.setFieldValue("quantity", "0");
+  }, [finishedLooseOnly, form]);
   const selectedMaterial = isRaw
     ? (
         availableMaterials as {
@@ -327,6 +337,8 @@ export const TransferStockDialog = ({
                     }
                     value={field.state.value}
                     onChange={(e) => field.handleChange(e.target.value)}
+                    disabled={finishedLooseOnly}
+                    title={finishedLooseOnly ? "This product has no cartons; move it as loose packs" : undefined}
                   />
                   <FieldError errors={field.state.meta.errors} />
                 </Field>

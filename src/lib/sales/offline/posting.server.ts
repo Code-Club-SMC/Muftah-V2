@@ -275,6 +275,9 @@ export function buildPostingLines(
       });
     }
     if (staged.looseUnitQuantity > 0) {
+      // A product with no cartons earns its scheme on loose packs; there one
+      // "carton" is one pack. A carton product's loose packs never earn one.
+      const freeLoosePacks = staged.cartonQuantity > 0 ? 0 : staged.freeCartons;
       items.push({
         ...common,
         discountCartons: 0,
@@ -286,9 +289,9 @@ export function buildPostingLines(
         stagedItemId: staged.id,
         recipeId: staged.recipeId,
         baseCartonPrice: price,
-        freeCartons: 0,
+        freeCartons: freeLoosePacks,
         chargedUnits: staged.looseUnitQuantity,
-        dispatchedUnits: staged.looseUnitQuantity,
+        dispatchedUnits: staged.looseUnitQuantity + freeLoosePacks * staged.packsPerCarton,
         lineAmount: cents((netPrice / staged.packsPerCarton) * staged.looseUnitQuantity),
         ...margin,
         wacPerPack: Number(staged.wacPerPack),

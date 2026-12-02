@@ -25,7 +25,7 @@ vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
 }));
 let client: QueryClient;
-const item = { id: "item", pack: "Bottle", numberOfCartons: 2, quantity: 0, packsPerCarton: 10, actualPackSize: 1, amount: "200", perCartonPrice: "100", recipe: { id: "recipe", name: "Recipe" } };
+const item = { id: "item", pack: "Bottle", numberOfCartons: 1, quantity: 10, packsPerCarton: 10, actualPackSize: 1, amount: "200", perCartonPrice: "100", recipe: { id: "recipe", name: "Recipe" } };
 const second = { ...item, id: "item2", pack: "Can" };
 const quantities = { cartonsRequested: 1, quantityRequested: 0, goodUnits: 0, damagedUnits: 0, expiredUnits: 0 };
 const returnLine = { id: "line", invoiceItemId: "item", invoiceItem: { id: "item", pack: "Bottle" }, cartonsReturned: 0, quantityReturned: 0, ...quantities };
@@ -104,7 +104,20 @@ describe("request return on the existing screen", () => {
       ...["rejected", "cancelled", "voided"].map(status => ({ status, items: [returnLine] })),
     ]);
     await openRequest();
-    expect(screen.getByText("Returnable: 1 carton(s), 1 loose")).toBeTruthy();
+    expect(screen.getByText("Returnable: 1 carton + 1 pack")).toBeTruthy();
+  });
+  it("returns a carton line in cartons and a loose line in packs", async () => {
+    const cartonLine = { ...item, numberOfCartons: 2, quantity: 0 };
+    const looseLine = { ...item, id: "item2", pack: "Can", numberOfCartons: 0, quantity: 20 };
+    mount(<CreateReturnDialog invoiceId="invoice" invoiceDiscount="0" items={[cartonLine, looseLine]} returns={[]} />);
+    await openRequest();
+    const box = (name: string) => screen.getByRole("spinbutton", { name }) as HTMLInputElement;
+    expect(box("Bottle cartons").disabled).toBe(false);
+    expect(box("Bottle loose packs").disabled).toBe(true);
+    expect(box("Can cartons").disabled).toBe(true);
+    expect(box("Can loose packs").disabled).toBe(false);
+    expect(screen.getByText("Returnable: 2 cartons")).toBeTruthy();
+    expect(screen.getByText("Returnable: 20 packs")).toBeTruthy();
   });
   it("rejects fractional, negative and excessive requested packs", async () => {
     request(); await openRequest(); await chooseReason("Damaged");

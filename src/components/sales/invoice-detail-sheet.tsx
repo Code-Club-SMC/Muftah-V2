@@ -500,11 +500,11 @@ const InvoiceDetailContent = ({
                 <TableHead className="text-[11px]">#</TableHead>
                 <TableHead className="text-[11px]">Product</TableHead>
                 <TableHead className="text-[11px] text-right">Cartons</TableHead>
-                <TableHead className="text-[11px] text-right">Disc. Ctns</TableHead>
+                <TableHead className="text-[11px] text-right">Free</TableHead>
                 <TableHead className="text-[11px] text-right">Units</TableHead>
                 <TableHead className="text-[11px] text-right">Packs/Ctn</TableHead>
                 <TableHead className="text-[11px] text-right">Dispatched Units</TableHead>
-                <TableHead className="text-[11px] text-right">Price/Ctn</TableHead>
+                <TableHead className="text-[11px] text-right">Rate</TableHead>
                 <TableHead className="text-[11px] text-right">Gross Amount</TableHead>
                 <TableHead className="text-[11px] text-right">Net Amount</TableHead>
                 <TableHead className="text-[11px] text-right">Profit</TableHead>
@@ -517,6 +517,8 @@ const InvoiceDetailContent = ({
                 const billedCtns = Number(item.numberOfCartons) || 0;
                 const discCtns = (Number(item.discountCartons) || 0) + (Number(item.freeCartons) || 0);
                 const looseUnits = Number(item.quantity) || 0;
+                // A loose line (and every line of a product with no cartons) is counted in packs.
+                const isLooseLine = billedCtns === 0;
                 const dispatchedUnits = getDispatchedUnits(item);
                 const chargedUnits = getChargedUnits(item);
                 const lineSaleMeasure = getLineSaleMeasure(item);
@@ -539,24 +541,29 @@ const InvoiceDetailContent = ({
                   <TableCell className="text-sm tabular-nums text-right">{billedCtns || "—"}</TableCell>
                   <TableCell className="text-sm tabular-nums text-right">
                     {discCtns > 0 ? (
-                      <span className="text-amber-600 font-semibold">+{discCtns}</span>
+                      <span className="text-amber-600 font-semibold">
+                        +{discCtns} {isLooseLine ? "pack" : "carton"}{discCtns === 1 ? "" : "s"}
+                      </span>
                     ) : (
                       <span className="text-muted-foreground">—</span>
                     )}
                   </TableCell>
                   <TableCell className="text-sm tabular-nums text-right">{looseUnits || "—"}</TableCell>
                   <TableCell className="text-sm tabular-nums text-right">
-                    {ppc > 0 ? ppc : <span className="text-muted-foreground">—</span>}
+                    {ppc > 0 && !isLooseLine ? ppc : <span className="text-muted-foreground">—</span>}
                   </TableCell>
                   <TableCell className="text-sm tabular-nums text-right font-semibold">
                     {dispatchedUnits}
-                    {ppc > 0 && discCtns > 0 && (
+                    {ppc > 0 && discCtns > 0 && !isLooseLine && (
                       <span className="text-[10px] text-amber-600 ml-1">
                         ({discCtns * ppc} scheme)
                       </span>
                     )}
                   </TableCell>
-                  <TableCell className="text-sm tabular-nums text-right">{PKR(Number(item.perCartonPrice))}</TableCell>
+                  <TableCell className="text-sm tabular-nums text-right">
+                    {PKR(isLooseLine ? Number(item.perCartonPrice) / Math.max(1, ppc) : Number(item.perCartonPrice))}
+                    <span className="text-[10px] text-muted-foreground">{isLooseLine ? "/pack" : "/ctn"}</span>
+                  </TableCell>
                   <TableCell className="text-sm tabular-nums text-right font-semibold">{PKR(grossAmount)}</TableCell>
                   <TableCell className="text-sm tabular-nums text-right font-semibold">{PKR(Number(item.amount))}</TableCell>
                   <TableCell className={cn("text-sm tabular-nums text-right", lineProfit >= 0 ? "text-emerald-600" : "text-destructive")}>

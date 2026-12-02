@@ -11,7 +11,7 @@ import { ReturnLifecycleActions } from "@/components/sales/return-lifecycle-acti
 import { CreditNotePrintDialog } from "@/components/sales/credit-note-print-dialog";
 import { InvoicePrintDialog } from "@/components/sales/invoice-print-dialog";
 import { ReturnStatusBadge } from "@/components/sales/returns/return-status";
-import { conditionSummary, requestedUnits, receivedUnits } from "@/lib/sales/returns/return-lifecycle";
+import { conditionSummary, formatCartonsAndPacks, requestedUnits, receivedUnits } from "@/lib/sales/returns/return-lifecycle";
 import { getReturnUnitsPerCarton } from "@/lib/sales/returns/refund-pricing";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -68,6 +68,19 @@ export const Route = createFileRoute("/_protected/sales/invoices/$invoiceId/")({
   },
   component: InvoiceDetailPage,
 });
+
+// A stock trace's quantity, in packs for a product with no cartons.
+function traceQuantityLabel(
+  trace: { invoiceItemId?: string | null; totalUnitsMoved?: number | null; cartonsMoved: number; quantityMoved: number },
+  items: Array<{ id: string; packsPerCarton?: number | null; actualPackSize?: number | null }>,
+) {
+  const source = items.find((item) => item.id === trace.invoiceItemId);
+  const unitsPerCarton = source ? getReturnUnitsPerCarton(source) : 1;
+  const units = Math.abs(
+    trace.totalUnitsMoved ?? trace.cartonsMoved * unitsPerCarton + trace.quantityMoved,
+  );
+  return formatCartonsAndPacks(units, unitsPerCarton);
+}
 
 // Free goods on a line: cartons on a carton line, packs on a loose line.
 function freeGoodsLabel(item: { numberOfCartons?: number | null; freeCartons?: number | null; discountCartons?: number | null }) {
@@ -179,7 +192,7 @@ function InvoiceDetailContent({ invoiceId }: { invoiceId: string }) {
                       <TableHead className="text-[11px] text-right">Cartons</TableHead>
                       <TableHead className="text-[11px] text-right">Loose Units</TableHead>
                       <TableHead className="text-[11px] text-right">Free</TableHead>
-                      <TableHead className="text-[11px] text-right">Price/Carton</TableHead>
+                      <TableHead className="text-[11px] text-right">Rate</TableHead>
                       <TableHead className="text-[11px] text-right">Amount</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -195,7 +208,12 @@ function InvoiceDetailContent({ invoiceId }: { invoiceId: string }) {
                         <TableCell className="text-sm text-right tabular-nums">{item.numberOfCartons}</TableCell>
                         <TableCell className="text-sm text-right tabular-nums">{item.quantity}</TableCell>
                         <TableCell className="text-sm text-right tabular-nums text-emerald-600">{freeGoodsLabel(item)}</TableCell>
-                        <TableCell className="text-sm text-right tabular-nums">{PKR(Number(item.perCartonPrice))}</TableCell>
+                        <TableCell className="text-sm text-right tabular-nums">
+                          {PKR(Number(item.numberOfCartons) > 0
+                            ? Number(item.perCartonPrice)
+                            : Number(item.perCartonPrice) / Math.max(1, getReturnUnitsPerCarton(item)))}
+                          <span className="text-[10px] text-muted-foreground">{Number(item.numberOfCartons) > 0 ? "/carton" : "/pack"}</span>
+                        </TableCell>
                         <TableCell className="text-sm text-right tabular-nums font-medium">{PKR(Number(item.amount))}</TableCell>
                       </TableRow>
                     ))}
@@ -430,8 +448,8 @@ function InvoiceDetailContent({ invoiceId }: { invoiceId: string }) {
                           </p>
                           {ret.stockTraces.map((trace: any) => (
                             <p key={trace.id} className="text-xs text-muted-foreground">
-                              {trace.kind === "void" ? "Void: removed" : trace.kind === "receive" ? "Receipt: added" : `${trace.kind}: recorded`} {Math.abs(trace.cartonsMoved)} cartons and{" "}
-                              {Math.abs(trace.quantityMoved)} loose packs {trace.kind === "void" ? "from" : "to"} {trace.destination} stock for {trace.recipe?.name ?? "Recipe"} in{" "}
+                              {trace.kind === "void" ? "Void: removed" : trace.kind === "receive" ? "Receipt: added" : `${trace.kind}: recorded`}{" "}
+                              {traceQuantityLabel(trace, invoice.items)} {trace.kind === "void" ? "from" : "to"} {trace.destination} stock for {trace.recipe?.name ?? "Recipe"} in{" "}
                               {trace.warehouse?.name ?? "the original warehouse"}.
                             </p>
                           ))}

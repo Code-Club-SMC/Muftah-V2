@@ -47,6 +47,7 @@ import {
   requestedUnits,
   reservedReturnUnits,
   returnCostBasis,
+  returnLineMode,
   returnReasonText,
   splitUnits,
   unitsOf,
@@ -302,6 +303,15 @@ export const createSalesReturnFn = createServerFn()
         );
         if ((requestUnitsByItem.get(item.invoiceItemId) ?? 0) > remainingReturnableUnits) {
           throw new Error(`Return quantity exceeds remaining returnable quantity for ${invoiceItem.pack}`);
+        }
+        // Sold loose comes back in packs; sold in cartons comes back in cartons
+        // (odd packs left by an old part-return stay returnable).
+        const lineMode = returnLineMode(invoiceItem);
+        if (lineMode === "packs" && cartons > 0) {
+          throw new Error(`${invoiceItem.pack} was sold as loose packs. Enter the return in packs.`);
+        }
+        if (lineMode === "cartons" && units > 0 && remainingReturnableUnits % cpp === 0) {
+          throw new Error(`${invoiceItem.pack} was sold in cartons. Enter the return in cartons.`);
         }
 
         const maxRefundPerUnit = getMaxRefundPerUnit(invoiceItem, {
