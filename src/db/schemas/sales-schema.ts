@@ -152,6 +152,10 @@ export const invoices = pgTable(
       .default("unpaid"),
     expenses: decimal("expenses", { precision: 12, scale: 2 }).default("0"),
     expensesDescription: text("expenses_description"),
+    // true: freight was paid by the distributor to the transporter. It stays out of
+    // the invoice total and is recorded as a Transport payment that lowers the balance.
+    // false: older invoices, where freight was added on top of the total.
+    freightDeducted: boolean("freight_deducted").notNull().default(false),
     invoiceDiscount: decimal("invoice_discount", { precision: 12, scale: 2 }).default("0"),
     invoiceDiscountDescription: text("invoice_discount_description"),
     amount: decimal("amount", { precision: 12, scale: 2 }).notNull().default("0"),

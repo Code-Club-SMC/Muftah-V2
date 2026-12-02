@@ -40,6 +40,8 @@ export type DistributorInvoiceData = {
     items: DistributorInvoiceItem[];
     dispDate: string;
     freight: number;
+    /** true: freight was paid by the distributor and is taken off the balance, not added. */
+    freightDeducted?: boolean;
     previousBalance: number;
     invoiceAmount?: number;
     totalProfit?: number;
@@ -151,7 +153,11 @@ export const DistributorInvoiceView = ({
     const schemeLoose = invoice.items.reduce((a, it) => a + parseLooseCount(it.schemeCarton), 0);
     const netLoose = orderLoose + schemeLoose;
     const invoiceAmt = invoice.invoiceAmount ?? totalNet;
-    const grandTotal = invoiceAmt + invoice.previousBalance;
+    // New distributor invoices: Invoice Amount, less freight, Balance Due.
+    // Older invoices: freight was already added inside Invoice Amount.
+    const freightDeducted = Boolean(invoice.freightDeducted);
+    const balanceDue = freightDeducted ? invoiceAmt - invoice.freight : invoiceAmt;
+    const grandTotal = balanceDue + invoice.previousBalance;
 
     // ── Print ────────────────────────────────────────────────────────────────
     const handlePrint = () => {
@@ -286,8 +292,12 @@ td{padding:3px 6px;font-size:11px;border:1px solid #ccc;vertical-align:middle;}
       <div><span class="lbl">Net Cartons</span> : &nbsp;${fmtN(netCartons)} - ${netLoose}</div>
     </div>
     <div class="sum-right" style="padding-left:24px">
-      <div><span class="lbl">Freight</span> : &nbsp;${fmtD(invoice.freight)}</div>
-      <div><span class="lbl">Invoice Amount</span> : &nbsp;${fmtD(invoiceAmt)}</div>
+      ${freightDeducted
+        ? `<div><span class="lbl">Invoice Amount</span> : &nbsp;${fmtD(invoiceAmt)}</div>
+      <div><span class="lbl">Less Freight</span> : &nbsp;-${fmtD(invoice.freight)}</div>
+      <div><span class="lbl">Balance Due</span> : &nbsp;${fmtD(balanceDue)}</div>`
+        : `<div><span class="lbl">Freight</span> : &nbsp;${fmtD(invoice.freight)}</div>
+      <div><span class="lbl">Invoice Amount</span> : &nbsp;${fmtD(invoiceAmt)}</div>`}
       <div><span class="lbl">Previous Balance</span> : &nbsp;${fmtD(invoice.previousBalance)}</div>
       <div class="grand"><span class="lbl">Grand Total</span> : &nbsp;${fmtD(grandTotal)}</div>
     </div>
@@ -457,8 +467,18 @@ td{padding:3px 6px;font-size:11px;border:1px solid #ccc;vertical-align:middle;}
 
                     {/* Right: financial summary */}
                     <div style={{ fontSize: FONT_SZ, lineHeight: 2, textAlign: "right", whiteSpace: "nowrap", paddingLeft: 24 }}>
-                        <div><strong>Freight</strong> : &nbsp;{fmtD(invoice.freight)}</div>
-                        <div><strong>Invoice Amount</strong> : &nbsp;{fmtD(invoiceAmt)}</div>
+                        {freightDeducted ? (
+                            <>
+                                <div><strong>Invoice Amount</strong> : &nbsp;{fmtD(invoiceAmt)}</div>
+                                <div><strong>Less Freight</strong> : &nbsp;-{fmtD(invoice.freight)}</div>
+                                <div><strong>Balance Due</strong> : &nbsp;{fmtD(balanceDue)}</div>
+                            </>
+                        ) : (
+                            <>
+                                <div><strong>Freight</strong> : &nbsp;{fmtD(invoice.freight)}</div>
+                                <div><strong>Invoice Amount</strong> : &nbsp;{fmtD(invoiceAmt)}</div>
+                            </>
+                        )}
                         <div><strong>Previous Balance</strong> : &nbsp;{fmtD(invoice.previousBalance)}</div>
                         <div style={{
                             fontWeight: 800,

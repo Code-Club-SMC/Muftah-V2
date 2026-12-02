@@ -50,6 +50,7 @@ import { toast } from "sonner";
 import { CreateInvoiceForm } from "./create-invoice-form";
 import { InvoiceTypeBadge } from "./invoice-type-badge";
 import { useState } from "react";
+import { isFreightPayment } from "@/lib/sales/freight";
 
 const PKR = (v: number) =>
   `PKR ${v.toLocaleString("en-PK", { minimumFractionDigits: 2 })}`;
@@ -351,8 +352,12 @@ const InvoiceDetailContent = ({
         <div className="flex items-center gap-2">
           <DollarSign className="size-4 text-muted-foreground" aria-hidden="true" />
           <div>
-            <p className="text-[10px] text-muted-foreground uppercase">Invoice Expense</p>
-            <p className="text-sm font-medium">{expenses > 0 ? PKR(expenses) : ""}</p>
+            <p className="text-[10px] text-muted-foreground uppercase">
+              {invoice.freightDeducted ? "Freight Paid by Distributor" : "Invoice Expense"}
+            </p>
+            <p className="text-sm font-medium">
+              {expenses > 0 ? `${invoice.freightDeducted ? "- " : ""}${PKR(expenses)}` : ""}
+            </p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -420,13 +425,13 @@ const InvoiceDetailContent = ({
               <div key={payment.id} className="grid gap-3 p-4 md:grid-cols-[1fr_1fr_auto] md:items-start">
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="font-medium">{paymentMethodLabel(payment.method)}</p>
+                    <p className="font-medium">{paymentMethodLabel(payment.method, payment.expenseType)}</p>
                     <Badge variant={paymentStatusVariant(payment.status)}>
                       {paymentStatusLabel(payment.status)}
                     </Badge>
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Destination: {payment.method === "customer_credit" ? "Customer Store Credit" : payment.method === "expense_offset" ? "Salary Offset" : (payment.wallet?.name ?? "No account")}
+                    Destination: {payment.method === "customer_credit" ? "Customer Store Credit" : isFreightPayment(payment) ? "Paid to transporter by distributor" : payment.method === "expense_offset" ? "Salary Offset" : (payment.wallet?.name ?? "No account")}
                   </p>
                   {payment.reference && (
                     <p className="text-xs text-muted-foreground">Reference: {payment.reference}</p>
@@ -682,9 +687,10 @@ const DeleteInvoiceButton = ({ invoiceId, onSuccess }: { invoiceId: string; onSu
   );
 };
 
-function paymentMethodLabel(method: string) {
+function paymentMethodLabel(method: string, expenseType?: string | null) {
   if (method === "bank_transfer") return "Bank Transfer";
   if (method === "cheque") return "Cheque";
+  if (isFreightPayment({ method, expenseType })) return "Transport (Freight)";
   if (method === "expense_offset") return "Expense Offset";
   if (method === "customer_credit") return "Store Credit";
   return "Cash";

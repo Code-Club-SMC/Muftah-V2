@@ -184,6 +184,7 @@ export function buildOfflinePrintData(
           netAmount: item.lineAmount,
         })),
         freight: calculated.expenses,
+        freightDeducted: calculated.freightDeducted,
         previousBalance: previousBalanceFor(entry, pack, allEntries),
         invoiceAmount: calculated.invoiceAmount,
       },

@@ -39,6 +39,8 @@ export interface LedgerInvoiceEntry {
   items: LedgerInvoiceItem[];
   expenses: number;
   expensesDescription: string | null;
+  /** true: expenses is freight the distributor paid, taken off the balance. */
+  freightDeducted?: boolean;
   remarks: string | null;
   recoveryStatus: string | null;
   recoveryOutstandingAmount: number;
@@ -51,6 +53,8 @@ export interface LedgerPaymentEntry {
   date: Date;
   reference: string | null;
   method: string;
+  /** Set on expense offsets; "transport" marks distributor freight. */
+  expenseType?: string | null;
   isStoreCreditApplied?: boolean;
   amount: number;
   notes: string | null;

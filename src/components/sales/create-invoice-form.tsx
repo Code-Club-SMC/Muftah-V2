@@ -50,6 +50,16 @@ import {
     findDuplicatePaymentRows,
     type PaymentInput,
 } from "./create-invoice-form/payment-rows-field";
+import { invoiceFreightTotals, isFreightDeductedCustomer } from "@/lib/sales/freight";
+
+/**
+ * Freight rule for the invoice being edited or created. A saved invoice keeps the
+ * rule it was created with; a new distributor invoice deducts freight.
+ */
+function resolveFreightDeducted(initialData: any, customerType: string): boolean {
+    if (initialData?.id) return Boolean(initialData.freightDeducted);
+    return isFreightDeductedCustomer(customerType);
+}
 
 type Props = {
     onSuccess: () => void;
@@ -260,6 +270,7 @@ export const CreateInvoiceForm = ({ onSuccess, onCancel, onDirtyChange, initialD
                         ? new Date(payment.paymentDate).toISOString().slice(0, 16)
                         : new Date().toISOString().slice(0, 16),
                     sourceRecordId: payment.sourceRecordId || undefined,
+                    expenseType: payment.expenseType || undefined,
                     status: payment.status,
                     notes: residualNotes,
                 };
@@ -330,8 +341,22 @@ export const CreateInvoiceForm = ({ onSuccess, onCancel, onDirtyChange, initialD
                 return;
             }
             const netSaleAmount = roundMoney(Math.max(0, totalAmount - invoiceDiscount));
-            const totalPayable = roundMoney(netSaleAmount + expenses);
-            const paymentBreakdown = calculatePaymentBreakdown(totalPayable, value.payments);
+            const isNewInvoice = !initialData?.id;
+            const { invoiceTotal: totalPayable, freightPaid } = invoiceFreightTotals({
+                netAmount: netSaleAmount,
+                freight: expenses,
+                freightDeducted: resolveFreightDeducted(initialData, value.customerType),
+            });
+            if (freightPaid > totalPayable) {
+                toast.error(`Freight (${PKR(freightPaid)}) cannot be more than the invoice total (${PKR(totalPayable)}).`);
+                return;
+            }
+            // On a saved invoice the freight is already one of the payment rows.
+            const paymentBreakdown = calculatePaymentBreakdown(
+                totalPayable,
+                value.payments,
+                isNewInvoice ? freightPaid : 0,
+            );
 
             if (paymentBreakdown.overAllocatedAmount > 0) {
                 toast.error(`Payments exceed the invoice total by ${PKR(paymentBreakdown.overAllocatedAmount)}.`);
@@ -899,8 +924,12 @@ export const CreateInvoiceForm = ({ onSuccess, onCancel, onDirtyChange, initialD
                                 pricingMode === "distributor" ? selectedCustomerDefaultMargin : 0,
                             ) - appliedDiscount,
                         );
-                        const grossPayable = roundMoney((totalAmount - appliedDiscount) + expenses);
-                        const totalPayable = roundMoney(grossPayable);
+                        const freightDeducted = resolveFreightDeducted(initialData, values.customerType);
+                        const { invoiceTotal: totalPayable, freightPaid } = invoiceFreightTotals({
+                            netAmount: roundMoney(totalAmount - appliedDiscount),
+                            freight: expenses,
+                            freightDeducted,
+                        });
 
                         return (
                             <div className="space-y-5">
@@ -1019,6 +1048,9 @@ export const CreateInvoiceForm = ({ onSuccess, onCancel, onDirtyChange, initialD
                                     expenses={expenses}
                                     invoiceDiscount={appliedDiscount}
                                     totalPayable={totalPayable}
+                                    freightDeducted={freightDeducted}
+                                    freightPaidNow={initialData?.id ? 0 : freightPaid}
+                                    freightLocked={Boolean(initialData?.id && initialData?.freightDeducted)}
                                     payments={paymentRows}
                                     wallets={wallets}
                                     isEditing={Boolean(initialData?.id)}

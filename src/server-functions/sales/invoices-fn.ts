@@ -75,6 +75,7 @@ import {
 } from "date-fns";
 import { logActivityQuiet } from "@/lib/activity-logger.server";
 import { reportDateBounds } from "@/lib/report-dates";
+import { invoiceFreightTotals } from "@/lib/sales/freight";
 
 // ── Shared sort config ─────────────────────────────────────────────────────
 const sortFields = {
@@ -1373,9 +1374,25 @@ export const updateInvoiceFn = createServerFn()
       const netInvoiceAmount = roundMoney(
         Math.max(0, totalAmount - invoiceDiscount),
       );
-      const totalPayable = roundMoney(
-        netInvoiceAmount + Number(data.expenses ?? 0),
-      );
+      // Distributor freight (new rule) is fixed when the invoice is created: its
+      // Transport payment is already recorded, so the amount cannot change here.
+      if (
+        existing.freightDeducted &&
+        roundMoney(Number(data.expenses ?? 0)) !==
+          roundMoney(Number(existing.expenses ?? 0))
+      ) {
+        throw new Error("Freight can only be entered when the invoice is created.");
+      }
+      const { invoiceTotal: totalPayable, freightPaid } = invoiceFreightTotals({
+        netAmount: netInvoiceAmount,
+        freight: Number(data.expenses ?? 0),
+        freightDeducted: existing.freightDeducted,
+      });
+      if (freightPaid > totalPayable) {
+        throw new Error(
+          `Freight (${freightPaid.toFixed(2)}) cannot be more than the invoice total (${totalPayable.toFixed(2)}).`,
+        );
+      }
 
       const hasNewPayments = Boolean(
         data.newPayments && data.newPayments.length > 0,

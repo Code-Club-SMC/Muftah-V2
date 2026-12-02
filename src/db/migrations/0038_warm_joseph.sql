@@ -1,0 +1,1 @@
+ALTER TABLE "invoices" ADD COLUMN "freight_deducted" boolean DEFAULT false NOT NULL;

@@ -233,6 +233,7 @@ export const buildDistributorData = (inv: any): DistributorInvoiceData => {
     dispDate: `disp ${format(new Date(inv.date), "dd-MM-yyyy")}`,
     items,
     freight: Number(inv.expenses) || 0,
+    freightDeducted: Boolean(inv.freightDeducted),
     previousBalance: 0,
     invoiceAmount: Number(inv.totalPrice) || 0,
     totalProfit: Math.round(totalProfit),

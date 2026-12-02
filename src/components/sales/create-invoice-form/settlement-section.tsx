@@ -35,6 +35,12 @@ type SettlementSectionProps = {
 	expenses: number;
 	invoiceDiscount: number;
 	totalPayable: number;
+	/** Distributor freight: kept out of the total and counted as paid. */
+	freightDeducted: boolean;
+	/** Freight counted as paid that is not a payment row yet (new invoices). */
+	freightPaidNow: number;
+	/** Saved invoice whose freight was already recorded; it cannot change. */
+	freightLocked: boolean;
 	payments: PaymentInput[];
 	wallets: WalletOption[];
 	isEditing: boolean;
@@ -49,6 +55,9 @@ export const SettlementSection = ({
 	expenses,
 	invoiceDiscount,
 	totalPayable,
+	freightDeducted,
+	freightPaidNow,
+	freightLocked,
 	payments,
 	wallets,
 	isEditing,
@@ -56,7 +65,7 @@ export const SettlementSection = ({
 	availableCustomerCredit = 0,
 }: SettlementSectionProps) => {
 	const roundedTotalProfit = Math.round(totalProfit);
-	const breakdown = calculatePaymentBreakdown(totalPayable, payments);
+	const breakdown = calculatePaymentBreakdown(totalPayable, payments, freightPaidNow);
 	const cashWallet = wallets.find((wallet) => wallet.type === "cash");
 	const duplicateRows = findDuplicatePaymentRows(payments);
 
@@ -93,7 +102,7 @@ export const SettlementSection = ({
 		form.setFieldValue("payments", [
 			{
 				...blankPayment("cash"),
-				amount: Number(totalPayable.toFixed(2)),
+				amount: Number(Math.max(0, totalPayable - freightPaidNow).toFixed(2)),
 				walletId: cashWallet.id,
 			},
 		]);
@@ -116,7 +125,11 @@ export const SettlementSection = ({
 	return (
 		<div className="grid grid-cols-1 gap-5 lg:grid-cols-5">
 			<div className="lg:col-span-2">
-				<Section icon={CreditCard} title="Invoice Expense & Notes" step={4}>
+				<Section
+					icon={CreditCard}
+					title={freightDeducted ? "Freight & Notes" : "Invoice Expense & Notes"}
+					step={4}
+				>
 					<div className="flex flex-col gap-4">
 						<form.Field
 							name="expenses"
@@ -127,13 +140,18 @@ export const SettlementSection = ({
 						>
 							{(field: any) => (
 								<Field>
-									<FieldLabel>Invoice Expense Amount</FieldLabel>
+									<FieldLabel>
+										{freightDeducted
+											? "Freight Paid by Distributor"
+											: "Invoice Expense Amount"}
+									</FieldLabel>
 									<div className="relative">
 										<Input
 											type="number"
 											min="0"
 											step="0.01"
 											className="pl-7"
+											disabled={freightLocked}
 											onFocus={handleFocus}
 											value={field.state.value}
 											onChange={(event) =>
@@ -151,7 +169,11 @@ export const SettlementSection = ({
 										</span>
 									</div>
 									<FieldDescription>
-										Shipping, loading charges, etc.
+										{freightLocked
+											? "Freight can only be entered when the invoice is created."
+											: freightDeducted
+												? "What the distributor paid the transporter. Not added to the invoice total; it lowers the balance due."
+												: "Shipping, loading charges, etc. Added to the invoice total."}
 									</FieldDescription>
 								</Field>
 							)}
@@ -160,8 +182,13 @@ export const SettlementSection = ({
 						<form.Field name="expensesDescription">
 							{(field: any) => (
 								<Field>
-									<FieldLabel>Invoice Expense Details (optional)</FieldLabel>
+									<FieldLabel>
+										{freightDeducted
+											? "Freight Details (optional)"
+											: "Invoice Expense Details (optional)"}
+									</FieldLabel>
 									<Textarea
+										disabled={freightLocked}
 										value={field.state.value}
 										onChange={(event) => field.handleChange(event.target.value)}
 										rows={2}
@@ -259,10 +286,17 @@ export const SettlementSection = ({
 							</div>
 							<div className="flex items-center justify-between text-sm">
 								<span className="flex items-center gap-1 text-muted-foreground">
-									<ArrowRight className="size-3" /> Invoice Expense
+									<ArrowRight className="size-3" />{" "}
+									{freightDeducted
+										? "Freight Paid by Distributor (counts as paid)"
+										: "Invoice Expense"}
 								</span>
 								<span className="font-semibold tabular-nums">
-									{expenses > 0 ? PKR(expenses) : "—"}
+									{expenses > 0
+										? freightDeducted
+											? `- ${PKR(expenses)}`
+											: PKR(expenses)
+										: "—"}
 								</span>
 							</div>
 															<div className="flex items-center justify-between text-sm">
@@ -350,6 +384,7 @@ export const SettlementSection = ({
 							wallets={wallets}
 							readOnly={isEditing}
 							availableCustomerCredit={availableCustomerCredit}
+							freightPaidNow={freightPaidNow}
 						/>
 
 						{breakdown.overAllocatedAmount > 0 && (

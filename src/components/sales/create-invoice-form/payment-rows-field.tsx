@@ -114,9 +114,11 @@ export function findDuplicatePaymentRows(payments: PaymentInput[]) {
 	return duplicates;
 }
 
+/** `alreadyPaid`: money counted as paid that is not a payment row yet (new distributor freight). */
 export function calculatePaymentBreakdown(
 	total: number,
 	payments: PaymentInput[],
+	alreadyPaid = 0,
 ) {
 	const invoiceTotal = Number(Math.max(0, total).toFixed(2));
 	const countsAsPaid = (payment: PaymentInput) =>
@@ -134,7 +136,7 @@ export function calculatePaymentBreakdown(
 	const paidAmount = Number(
 		payments
 			.filter(countsAsPaid)
-			.reduce((sum, payment) => sum + Number(payment.amount || 0), 0)
+			.reduce((sum, payment) => sum + Number(payment.amount || 0), Math.max(0, alreadyPaid))
 			.toFixed(2),
 	);
 	const pendingAmount = Number(
@@ -160,16 +162,18 @@ export function calculatePaymentBreakdown(
 	};
 }
 
-function paymentMethodLabel(method: PaymentInput["method"]) {
+function paymentMethodLabel(method: PaymentInput["method"], expenseType?: string) {
 	if (method === "bank_transfer") return "Bank Transfer";
 	if (method === "digital_wallet") return "Digital Account";
 	if (method === "cheque") return "Cheque";
+	if (method === "expense_offset" && expenseType === FREIGHT_EXPENSE_TYPE) return "Freight Paid by Distributor (Transport)";
 	if (method === "expense_offset") return "Salesman Salary Paid by Distributor";
 	if (method === "customer_credit") return "Store Credit";
 	return "Cash";
 }
 
 import { useGetSalesmen } from "@/hooks/sales/use-sales-people";
+import { FREIGHT_EXPENSE_TYPE } from "@/lib/sales/freight";
 
 export function PaymentRowsField({
 	form,
@@ -177,12 +181,15 @@ export function PaymentRowsField({
 	wallets,
 	readOnly = false,
 	availableCustomerCredit,
+	freightPaidNow = 0,
 }: {
 	form: any;
 	payments: PaymentInput[];
 	wallets: WalletOption[];
 	readOnly?: boolean;
 	availableCustomerCredit?: number;
+	/** Distributor freight counted as paid on a new invoice. */
+	freightPaidNow?: number;
 }) {
 	const duplicateRows = findDuplicatePaymentRows(payments);
 	const { data: salesmen } = useGetSalesmen();
@@ -216,7 +223,9 @@ export function PaymentRowsField({
 						<div className="rounded-xl border border-dashed p-4 text-center">
 							<p className="text-sm font-medium">No payment received now</p>
 							<p className="mt-1 text-xs text-muted-foreground">
-								The invoice will keep the full amount as Outstanding Amount.
+								{freightPaidNow > 0
+									? "Only the freight paid by the distributor counts as paid. The rest stays as Outstanding Amount."
+									: "The invoice will keep the full amount as Outstanding Amount."}
 							</p>
 						</div>
 					)}
@@ -255,7 +264,7 @@ export function PaymentRowsField({
 										<div>
 											<p className="text-sm font-medium">Payment {index + 1}</p>
 											<p className="text-xs text-muted-foreground">
-												{paymentMethodLabel(payment.method)}
+												{paymentMethodLabel(payment.method, payment.expenseType)}
 											</p>
 										</div>
 									</div>
