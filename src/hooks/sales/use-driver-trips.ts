@@ -61,9 +61,10 @@ export function useDeleteDriverTrip() {
   });
 }
 
-export function useGetTadaRate() {
+/** Rate for one employee (their own rate, else the default). No id: default rate. */
+export function useGetTadaRate(employeeId?: string | null) {
   return useQuery({
-    queryKey: ["tadaRate"],
-    queryFn: () => getTadaRateFn(),
+    queryKey: ["tadaRate", employeeId ?? null],
+    queryFn: () => getTadaRateFn({ data: employeeId ? { employeeId } : {} }),
   });
 }

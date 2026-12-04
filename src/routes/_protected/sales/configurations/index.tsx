@@ -56,9 +56,12 @@ import { getOrderBookersFn } from "@/server-functions/sales/sales-config-fn";
 import {
   getActiveTadaRateFn,
   listTadaRatesFn,
+  listEmployeeTadaRatesFn,
+  clearEmployeeTadaRateFn,
   setTadaRateFn,
   updateTadaRateFn,
 } from "@/server-functions/hr/rates/tada-rates-fn";
+import { useGetDrivers } from "@/hooks/sales/use-driver-trips";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { Trash2, Plus, Settings, Car, Pencil, Search, ChevronDown, Package, Check, Archive, History, Clock, RotateCcw } from "lucide-react";
@@ -793,6 +796,13 @@ function EditDiscountRuleDialog({
 }
 
 // ── TADA Rate Tab ──
+type TadaPerson = {
+  key: string;
+  name: string;
+  roles: string[];
+  employeeId: string | null;
+};
+
 function TadaRateTab() {
   const { data: activeRate } = useQuery({
     queryKey: ["active-tada-rate"],
@@ -804,6 +814,14 @@ function TadaRateTab() {
     queryFn: () => listTadaRatesFn(),
   });
 
+  const { data: employeeRates } = useQuery({
+    queryKey: ["employee-tada-rates"],
+    queryFn: () => listEmployeeTadaRatesFn(),
+  });
+
+  const { data: drivers } = useGetDrivers("active");
+  const { data: orderBookers } = useGetOrderBookers("active");
+
   const [open, setOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [ratePerKm, setRatePerKm] = useState("");
@@ -811,28 +829,58 @@ function TadaRateTab() {
   const [editRatePerKm, setEditRatePerKm] = useState("");
   const [editEffectiveFrom, setEditEffectiveFrom] = useState<Date>(new Date());
   const [editRemarks, setEditRemarks] = useState("");
+  const [employeeTarget, setEmployeeTarget] = useState<TadaPerson | null>(null);
+  const [employeeRate, setEmployeeRate] = useState("");
+  const [employeeEffectiveFrom, setEmployeeEffectiveFrom] = useState<Date>(new Date());
+  const [peopleSearch, setPeopleSearch] = useState("");
   const qc = useQueryClient();
+
+  const invalidateRates = () => {
+    qc.invalidateQueries({ queryKey: ["active-tada-rate"] });
+    qc.invalidateQueries({ queryKey: ["tada-rate-history"] });
+    qc.invalidateQueries({ queryKey: ["employee-tada-rates"] });
+    qc.invalidateQueries({ queryKey: ["tadaRate"] });
+  };
 
   const setRateMutation = useMutation({
     mutationFn: setTadaRateFn,
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["active-tada-rate"] });
-      qc.invalidateQueries({ queryKey: ["tada-rate-history"] });
+      invalidateRates();
       setOpen(false);
       setRatePerKm("");
       setEffectiveFrom(new Date());
-      toast.success("TADA rate created");
+      toast.success("Default TADA rate saved");
     },
+    onError: (e: Error) => toast.error(e.message || "Failed to save rate"),
+  });
+
+  const setEmployeeRateMutation = useMutation({
+    mutationFn: setTadaRateFn,
+    onSuccess: () => {
+      invalidateRates();
+      setEmployeeTarget(null);
+      toast.success("Employee TADA rate saved");
+    },
+    onError: (e: Error) => toast.error(e.message || "Failed to save rate"),
+  });
+
+  const clearEmployeeRateMutation = useMutation({
+    mutationFn: clearEmployeeTadaRateFn,
+    onSuccess: () => {
+      invalidateRates();
+      toast.success("Employee now uses the default rate");
+    },
+    onError: (e: Error) => toast.error(e.message || "Failed to remove rate"),
   });
 
   const updateRateMutation = useMutation({
     mutationFn: updateTadaRateFn,
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["active-tada-rate"] });
-      qc.invalidateQueries({ queryKey: ["tada-rate-history"] });
+      invalidateRates();
       setEditOpen(false);
       toast.success("TADA rate updated");
     },
+    onError: (e: Error) => toast.error(e.message || "Failed to update rate"),
   });
 
   const handleEditOpen = () => {
@@ -844,22 +892,66 @@ function TadaRateTab() {
     }
   };
 
+  // Drivers and order bookers are the people who earn TA/DA on trips.
+  // One row per HR employee; people not linked to HR get their own row.
+  const people = useMemo<TadaPerson[]>(() => {
+    const map = new Map<string, TadaPerson>();
+    const add = (id: string, name: string, role: string, employeeId: string | null) => {
+      const key = employeeId ?? `${role}:${id}`;
+      const existing = map.get(key);
+      if (existing) {
+        if (!existing.roles.includes(role)) existing.roles.push(role);
+      } else {
+        map.set(key, { key, name, roles: [role], employeeId });
+      }
+    };
+    (drivers ?? []).forEach((d: any) => add(d.id, d.name, "Driver", d.employeeId ?? null));
+    (orderBookers ?? []).forEach((ob: any) => add(ob.id, ob.name, "Order Booker", ob.employeeId ?? null));
+    return [...map.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [drivers, orderBookers]);
+
+  const rateByEmployee = useMemo(
+    () => new Map((employeeRates ?? []).map((r: any) => [r.employeeId as string, r])),
+    [employeeRates],
+  );
+
+  const filteredPeople = useMemo(() => {
+    const q = peopleSearch.trim().toLowerCase();
+    if (!q) return people;
+    return people.filter((p) => p.name.toLowerCase().includes(q));
+  }, [people, peopleSearch]);
+
+  const openEmployeeDialog = (person: TadaPerson) => {
+    const own = person.employeeId ? rateByEmployee.get(person.employeeId) : undefined;
+    setEmployeeRate(own ? String(Number(own.ratePerKm)) : "");
+    setEmployeeEffectiveFrom(new Date());
+    setEmployeeTarget(person);
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <h3 className="text-lg font-semibold">TA/DA Rate Configuration</h3>
+        <div>
+          <h3 className="text-lg font-semibold">TA/DA Rate Configuration</h3>
+          <p className="text-sm text-muted-foreground">
+            Give each employee their own rate per KM. Anyone without their own rate uses the default rate.
+          </p>
+        </div>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>
             <Button size="sm">
               <Settings className="size-4 mr-1.5" />
-              Set Rate
+              Set Default Rate
             </Button>
           </DialogTrigger>
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
-              <DialogTitle>Set New TA/DA Rate</DialogTitle>
+              <DialogTitle>Set Default TA/DA Rate</DialogTitle>
             </DialogHeader>
             <div className="space-y-4 pt-2">
+              <p className="text-sm text-muted-foreground">
+                Used for every employee who does not have their own rate.
+              </p>
               <div className="space-y-1.5">
                 <Label>Rate per KM (PKR)</Label>
                 <Input
@@ -888,7 +980,7 @@ function TadaRateTab() {
                     },
                   })
                 }
-                disabled={setRateMutation.isPending || !ratePerKm}
+                disabled={setRateMutation.isPending || !(Number(ratePerKm) > 0)}
               >
                 Save Rate
               </Button>
@@ -902,7 +994,7 @@ function TadaRateTab() {
           <div className="flex items-center justify-between mb-2">
             <div className="flex items-center gap-1.5">
               <Car className="size-3.5 text-emerald-600" />
-              <p className="text-[10px] font-semibold uppercase text-muted-foreground">Current Active Rate</p>
+              <p className="text-[10px] font-semibold uppercase text-muted-foreground">Default Rate</p>
             </div>
             {activeRate && (
               <Button
@@ -923,47 +1015,209 @@ function TadaRateTab() {
             Effective from {activeRate ? format(new Date(activeRate.effectiveFrom), "dd MMM yyyy") : "—"}
           </p>
         </div>
+        <div className="p-4 rounded-xl border bg-card">
+          <div className="flex items-center gap-1.5 mb-2">
+            <Car className="size-3.5 text-primary" />
+            <p className="text-[10px] font-semibold uppercase text-muted-foreground">Own Rates</p>
+          </div>
+          <p className="text-2xl font-bold tabular-nums">{employeeRates?.length ?? 0}</p>
+          <p className="text-xs text-muted-foreground mt-1">
+            employees with their own rate
+          </p>
+        </div>
       </div>
 
-      <div className="rounded-xl border border-border/60 bg-card overflow-hidden">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="text-[11px]">Rate</TableHead>
-              <TableHead className="text-[11px]">Effective From</TableHead>
-              <TableHead className="text-[11px]">Status</TableHead>
-              <TableHead className="text-[11px]">Set By</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {!history?.length ? (
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <h4 className="text-sm font-semibold">Rate per Employee</h4>
+          <div className="relative w-64">
+            <Search className="size-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={peopleSearch}
+              onChange={(e) => setPeopleSearch(e.target.value)}
+              placeholder="Search by name"
+              className="h-8 pl-8 text-sm"
+            />
+          </div>
+        </div>
+        <div className="rounded-xl border border-border/60 bg-card overflow-hidden">
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={4} className="text-center text-muted-foreground py-10 text-sm">
-                  No rate history.
-                </TableCell>
+                <TableHead className="text-[11px]">Name</TableHead>
+                <TableHead className="text-[11px]">Role</TableHead>
+                <TableHead className="text-[11px]">Rate per KM</TableHead>
+                <TableHead className="text-[11px]">Effective From</TableHead>
+                <TableHead className="text-[11px] text-right">Actions</TableHead>
               </TableRow>
-            ) : (
-              history.map((r: any) => (
-                <TableRow key={r.id}>
-                  <TableCell className="text-sm font-medium tabular-nums">{PKR(Number(r.ratePerKm))}</TableCell>
-                  <TableCell className="text-sm">{format(new Date(r.effectiveFrom), "dd MMM yyyy")}</TableCell>
-                  <TableCell>
-                    <Badge variant={r.isActive ? "default" : "outline"} className="text-[10px]">
-                      {r.isActive ? "Active" : "Inactive"}
-                    </Badge>
+            </TableHeader>
+            <TableBody>
+              {!filteredPeople.length ? (
+                <TableRow>
+                  <TableCell colSpan={5} className="text-center text-muted-foreground py-10 text-sm">
+                    {people.length ? "No one matches your search." : "No active drivers or order bookers."}
                   </TableCell>
-                  <TableCell className="text-sm">{r.setter?.name || "—"}</TableCell>
                 </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
+              ) : (
+                filteredPeople.map((p) => {
+                  const own = p.employeeId ? rateByEmployee.get(p.employeeId) : undefined;
+                  return (
+                    <TableRow key={p.key}>
+                      <TableCell className="text-sm font-medium">{p.name}</TableCell>
+                      <TableCell>
+                        <div className="flex flex-wrap gap-1">
+                          {p.roles.map((role) => (
+                            <Badge key={role} variant="outline" className="text-[10px]">{role}</Badge>
+                          ))}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-sm tabular-nums">
+                        {!p.employeeId ? (
+                          <span className="text-muted-foreground">
+                            {activeRate ? PKR(Number(activeRate.ratePerKm)) : "—"} (default)
+                          </span>
+                        ) : own ? (
+                          <span className="font-semibold">{PKR(Number(own.ratePerKm))}</span>
+                        ) : (
+                          <span className="text-muted-foreground">
+                            {activeRate ? PKR(Number(activeRate.ratePerKm)) : "Not set"} (default)
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-sm">
+                        {own ? format(new Date(own.effectiveFrom), "dd MMM yyyy") : "—"}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {!p.employeeId ? (
+                          <span className="text-xs text-muted-foreground">Not linked to an HR employee</span>
+                        ) : (
+                          <div className="flex justify-end gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 px-2"
+                              onClick={() => openEmployeeDialog(p)}
+                            >
+                              <Pencil className="size-3 mr-1" />
+                              {own ? "Change" : "Set Own Rate"}
+                            </Button>
+                            {own && (
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 px-2 text-muted-foreground"
+                                disabled={clearEmployeeRateMutation.isPending}
+                                onClick={() =>
+                                  clearEmployeeRateMutation.mutate({ data: { employeeId: p.employeeId! } })
+                                }
+                              >
+                                <RotateCcw className="size-3 mr-1" />
+                                Use Default
+                              </Button>
+                            )}
+                          </div>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })
+              )}
+            </TableBody>
+          </Table>
+        </div>
       </div>
+
+      <div className="space-y-3">
+        <h4 className="text-sm font-semibold">Default Rate History</h4>
+        <div className="rounded-xl border border-border/60 bg-card overflow-hidden">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="text-[11px]">Rate</TableHead>
+                <TableHead className="text-[11px]">Effective From</TableHead>
+                <TableHead className="text-[11px]">Status</TableHead>
+                <TableHead className="text-[11px]">Set By</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {!history?.length ? (
+                <TableRow>
+                  <TableCell colSpan={4} className="text-center text-muted-foreground py-10 text-sm">
+                    No rate history.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                history.map((r: any) => (
+                  <TableRow key={r.id}>
+                    <TableCell className="text-sm font-medium tabular-nums">{PKR(Number(r.ratePerKm))}</TableCell>
+                    <TableCell className="text-sm">{format(new Date(r.effectiveFrom), "dd MMM yyyy")}</TableCell>
+                    <TableCell>
+                      <Badge variant={r.isActive ? "default" : "outline"} className="text-[10px]">
+                        {r.isActive ? "Active" : "Inactive"}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-sm">{r.setter?.name || "—"}</TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </div>
+      </div>
+
+      <Dialog open={!!employeeTarget} onOpenChange={(o) => !o && setEmployeeTarget(null)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>TA/DA Rate for {employeeTarget?.name}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 pt-2">
+            <p className="text-sm text-muted-foreground">
+              New trips for this employee will use this rate instead of the default
+              {activeRate ? ` (${PKR(Number(activeRate.ratePerKm))})` : ""}. Trips already logged keep their old rate.
+            </p>
+            <div className="space-y-1.5">
+              <Label>Rate per KM (PKR)</Label>
+              <Input
+                type="number"
+                step="0.01"
+                value={employeeRate}
+                onChange={(e) => setEmployeeRate(e.target.value)}
+                placeholder="0.00"
+                autoFocus
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Effective From</Label>
+              <DatePicker
+                date={employeeEffectiveFrom}
+                onChange={(d) => d && setEmployeeEffectiveFrom(d)}
+                className="w-full"
+              />
+            </div>
+            <Button
+              className="w-full"
+              onClick={() =>
+                employeeTarget?.employeeId &&
+                setEmployeeRateMutation.mutate({
+                  data: {
+                    employeeId: employeeTarget.employeeId,
+                    ratePerKm: Number(employeeRate),
+                    effectiveFrom: format(employeeEffectiveFrom, "yyyy-MM-dd"),
+                  },
+                })
+              }
+              disabled={setEmployeeRateMutation.isPending || !(Number(employeeRate) > 0)}
+            >
+              Save Rate
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Edit TA/DA Rate</DialogTitle>
+            <DialogTitle>Edit Default TA/DA Rate</DialogTitle>
           </DialogHeader>
           <div className="space-y-4 pt-2">
             <div className="space-y-1.5">
@@ -996,7 +1250,7 @@ function TadaRateTab() {
                   },
                 })
               }
-              disabled={updateRateMutation.isPending || !editRatePerKm}
+              disabled={updateRateMutation.isPending || !(Number(editRatePerKm) > 0)}
             >
               Update Rate
             </Button>

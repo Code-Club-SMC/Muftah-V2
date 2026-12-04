@@ -33,6 +33,7 @@ interface DriverOption {
   name: string;
   phone?: string | null;
   licenseNumber?: string | null;
+  employeeId?: string | null;
 }
 
 interface CreateDriverTripDialogProps {
@@ -62,12 +63,16 @@ export function CreateDriverTripDialog({
   };
 
   const { data: fetchedDrivers } = useGetDrivers("active");
-  const { data: activeTadaRate, isLoading: isLoadingRate } = useGetTadaRate();
   const createTrip = useCreateDriverTrip();
 
   const driversList = propDrivers || fetchedDrivers || [];
 
   const [driverId, setDriverId] = useState(defaultDriverId || "");
+  const selectedDriver = driversList.find((d) => d.id === driverId);
+  const { data: activeTadaRate, isLoading: isLoadingRate } = useGetTadaRate(
+    selectedDriver?.employeeId ?? null,
+  );
+  const isOwnRate = !!activeTadaRate?.employeeId;
   const [tripDate, setTripDate] = useState(nowPKTDate());
   const [destination, setDestination] = useState("");
   const [vehicleNumber, setVehicleNumber] = useState("");
@@ -158,7 +163,7 @@ export function CreateDriverTripDialog({
               Log Driver Trip
             </DialogTitle>
             <DialogDescription>
-              Record a delivery trip. TA/DA is calculated using the system-wide global rate and credited in the monthly payroll payslip.
+              Record a delivery trip. TA/DA is calculated using the driver's own rate (or the default rate if none is set) and credited in the monthly payroll payslip.
             </DialogDescription>
           </DialogHeader>
 
@@ -250,7 +255,7 @@ export function CreateDriverTripDialog({
               <div className="flex items-center justify-between text-xs">
                 <span className="flex items-center gap-1.5 text-muted-foreground font-medium">
                   <Calculator className="size-3.5 text-primary" />
-                  System TA/DA Rate:
+                  {isOwnRate ? "Driver's Own TA/DA Rate:" : "Default TA/DA Rate:"}
                 </span>
                 <span className="font-semibold tabular-nums text-foreground">
                   {isLoadingRate

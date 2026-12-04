@@ -56,6 +56,10 @@ vi.mock("@/hooks/sales/use-sales-people", () => ({
   useGetOrderBookers: () => ({ data: [] }),
 }));
 
+vi.mock("@/hooks/sales/use-driver-trips", () => ({
+  useGetDrivers: () => ({ data: [] }),
+}));
+
 vi.mock("@/hooks/sales/use-entity-recipe-rates", () => ({
   useGetEntityRecipeRatesForEntity: () => ({ data: [], isLoading: false }),
   useUpsertEntityRecipeRate: () => ({ mutateAsync: vi.fn(), isPending: false }),
@@ -71,6 +75,8 @@ vi.mock("@/server-functions/sales/sales-config-fn", () => ({
 vi.mock("@/server-functions/hr/rates/tada-rates-fn", () => ({
   getActiveTadaRateFn: mocks.getActiveTadaRate,
   listTadaRatesFn: mocks.listTadaRates,
+  listEmployeeTadaRatesFn: vi.fn().mockResolvedValue([]),
+  clearEmployeeTadaRateFn: vi.fn(),
   setTadaRateFn: vi.fn(),
   updateTadaRateFn: vi.fn(),
 }));

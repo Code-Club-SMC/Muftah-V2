@@ -6,7 +6,7 @@ import {
     requireHrViewMiddleware,
 } from "@/lib/middlewares";
 import { z } from "zod";
-import { eq, desc, and, gte, lte, isNull, } from "drizzle-orm";
+import { eq, desc, and, gte, lte, isNull, isNotNull } from "drizzle-orm";
 
 // ────────────────────────────────────────────────────────────────────────────
 // TA/DA RATE CONFIG
@@ -49,6 +49,37 @@ export const listTadaRatesFn = createServerFn()
             },
             orderBy: [desc(tadaRates.effectiveFrom)],
         });
+    });
+
+/**
+ * List the active per-employee TA/DA rates (one per employee).
+ * Employees without a row here fall back to the default (global) rate.
+ */
+export const listEmployeeTadaRatesFn = createServerFn()
+    .middleware([requireHrViewMiddleware])
+    .handler(async () => {
+        return await db.query.tadaRates.findMany({
+            where: and(eq(tadaRates.isActive, true), isNotNull(tadaRates.employeeId)),
+            with: {
+                setter: { columns: { id: true, name: true } },
+            },
+            orderBy: [desc(tadaRates.effectiveFrom)],
+        });
+    });
+
+/**
+ * Remove an employee's own TA/DA rate so they go back to the default rate.
+ * The old row is kept as inactive history.
+ */
+export const clearEmployeeTadaRateFn = createServerFn()
+    .middleware([requireHrManageMiddleware])
+    .inputValidator(z.object({ employeeId: z.string().min(1) }))
+    .handler(async ({ data }) => {
+        await db
+            .update(tadaRates)
+            .set({ isActive: false })
+            .where(and(eq(tadaRates.isActive, true), eq(tadaRates.employeeId, data.employeeId)));
+        return { success: true };
     });
 
 /**
