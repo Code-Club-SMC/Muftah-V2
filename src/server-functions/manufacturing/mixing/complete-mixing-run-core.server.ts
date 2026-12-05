@@ -31,8 +31,8 @@ export async function completeMixingRunCore(
   const output = new Big(mixingRun.actualBulkProduced ?? 0);
   const target = new Big(mixingRun.targetBulkQuantity);
   if (output.lte(0)) throw new Error("A mixing batch with zero output must be marked failed");
-  if (output.gt(target)) throw new Error("Mixing output exceeds the target");
-  const shortfall = target.minus(output);
+  // Above target is allowed; only a shortfall needs a reason.
+  const shortfall = output.gte(target) ? new Big(0) : target.minus(output);
   if (shortfall.gt(0)) {
     if (!input.shortfallReason) throw new Error("A shortfall reason is required before completing below target");
     const error = checkReason(MIXING_REASONS, input.shortfallReason, input.shortfallNote, "completing below target");

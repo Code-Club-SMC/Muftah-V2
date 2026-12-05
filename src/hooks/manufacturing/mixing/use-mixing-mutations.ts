@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { createMixingRunFn } from "@/server-functions/manufacturing/mixing/create-mixing-run-fn";
 import { startMixingRunFn } from "@/server-functions/manufacturing/mixing/start-mixing-run-fn";
 import { logMixingProgressFn } from "@/server-functions/manufacturing/mixing/log-mixing-progress-fn";
+import { editMixingProgressFn } from "@/server-functions/manufacturing/mixing/edit-mixing-progress-fn";
 import { completeMixingRunFn } from "@/server-functions/manufacturing/mixing/complete-mixing-run-fn";
 import { cancelMixingRunFn } from "@/server-functions/manufacturing/mixing/cancel-mixing-run-fn";
 import { failMixingRunFn } from "@/server-functions/manufacturing/mixing/fail-mixing-run-fn";
@@ -70,6 +71,23 @@ export const useLogMixingProgress = () => {
     },
     onError: (error) => {
       toast.error(error.message || "Failed to log progress");
+    },
+  });
+};
+
+export const useEditMixingProgress = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: editMixingProgressFn,
+    onSuccess: async (_data, variables) => {
+      toast.success("Output updated");
+      queryClient.invalidateQueries({ queryKey: ["mixing-runs"] });
+      queryClient.invalidateQueries({ queryKey: ["mixing-run", variables.data.mixingRunId] });
+      queryClient.invalidateQueries({ queryKey: ["operator-mixing-run", variables.data.mixingRunId] });
+      queryClient.invalidateQueries({ queryKey: ["operator-mixing-runs"] });
+    },
+    onError: (error) => {
+      toast.error(error.message || "Failed to update output");
     },
   });
 };

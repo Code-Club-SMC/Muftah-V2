@@ -42,3 +42,15 @@ describe("packing materials used", () => {
     expect(usedFor({ measuredInKg: true, needed: "1080", value: undefined })).toBe("");
   });
 });
+
+describe("total weight of the packs", () => {
+  it("shows packs times grams of one shopper as KG before weighing", () => {
+    render(<MaterialUseRow name="Shopper" unit="kg" measuredInKg needed="500" gramsPerShopper="6.000" value={undefined} onChange={() => {}} disabled={false} />);
+    expect(screen.getByText("500 packs × 6 g = 3.000 kg")).toBeTruthy();
+  });
+
+  it("is not shown for counted packaging", () => {
+    render(<MaterialUseRow name="Cap" unit="pcs" measuredInKg={false} needed="500" gramsPerShopper="6" value={undefined} onChange={() => {}} disabled={false} />);
+    expect(screen.queryByText("Total weight of the packs")).toBeNull();
+  });
+});

@@ -18,6 +18,7 @@ import { hasPermission } from "@/lib/rbac";
 import { MIXING_REASONS, checkReason } from "@/lib/production/material-use";
 import { useMaterialLots } from "@/hooks/stock/use-material-lots";
 import { MixingActualUse, chemicalUseChange, chemicalUseRows, chemicalUseValid, type ChemicalUseDraft } from "@/components/operator/mixing-actual-use";
+import { MixingOutputLog } from "@/components/operator/mixing-output-log";
 import { ArrowLeftIcon, Database, CheckCircle2 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 
@@ -173,7 +174,6 @@ export const MixingConsole = ({ runId }: { runId: string }) => {
                     <Input
                       type="number"
                       min="0.001"
-                      max={Math.max(0, target - produced)}
                       step="0.001"
                       placeholder={`Enter yield amount in ${run.bulkUnit}...`}
                       className="h-14 text-xl"
@@ -192,6 +192,11 @@ export const MixingConsole = ({ runId }: { runId: string }) => {
                   </Button>
                 </div>
               )}
+
+              {produced > target && (
+                <p className="text-sm text-emerald-600">{`${Number((produced - target).toFixed(3))} ${run.bulkUnit} above target.`}</p>
+              )}
+              <MixingOutputLog runId={runId} unit={run.bulkUnit} entries={run.progressLogs as never} canEdit={canLog} />
 
               <div className="pt-6 border-t border-border/50">
                 {canComplete && produced > 0 && (

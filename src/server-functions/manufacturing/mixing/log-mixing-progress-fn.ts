@@ -39,14 +39,10 @@ export const logMixingProgressFn = createServerFn()
         throw new Error("Mixing batch must be in progress to log output");
       }
 
-      const current = Number(mixingRun.actualBulkProduced ?? 0);
-      const target = Number(mixingRun.targetBulkQuantity);
       if (Math.abs(data.quantityProduced * 1000 - Math.round(data.quantityProduced * 1000)) > 1e-6) {
         throw new Error("Mixing output supports up to three decimal places");
       }
-      if (current + data.quantityProduced > target + 1e-9) {
-        throw new Error("Mixing output cannot exceed the batch target");
-      }
+      // Output may go above the target: a batch can yield more than planned.
 
       // Add to progress logs
       await tx.insert(mixingProgressLogs).values({

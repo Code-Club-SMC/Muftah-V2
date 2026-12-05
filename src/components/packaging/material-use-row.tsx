@@ -14,6 +14,18 @@ export function usedFor({ measuredInKg, needed, value }: { measuredInKg: boolean
   return value?.used || new Big(needed).toString();
 }
 
+// Packs times grams of one shopper, as KG. Null until both are known.
+export function packsWeightKg(packs: string, gramsPerShopper: string | null) {
+  try {
+    const grams = new Big(gramsPerShopper || 0);
+    const count = new Big(packs || 0);
+    if (grams.lte(0) || count.lte(0)) return null;
+    return count.times(grams).div(1000).toFixed(3);
+  } catch {
+    return null;
+  }
+}
+
 function shopperFor(input: RowInput) {
   return shopperNumbers({ kgUsed: input.value?.used ?? "", gramsPerShopper: input.gramsPerShopper ?? "0", actualPacks: Number(input.needed) });
 }
@@ -33,6 +45,7 @@ export function MaterialUseRow({ name, unit, measuredInKg, needed, gramsPerShopp
   let shopper: ReturnType<typeof shopperNumbers> | null = null;
   if (measuredInKg && used) { try { shopper = shopperFor({ name, measuredInKg, needed, gramsPerShopper, value }); } catch { shopper = null; } }
   const errors = materialUseErrors({ name, measuredInKg, needed, gramsPerShopper, value });
+  const packsKg = measuredInKg ? packsWeightKg(needed, gramsPerShopper) : null;
   let extra = false;
   try { extra = !measuredInKg && new Big(used).gt(needed); } catch { extra = false; }
   return (
@@ -45,6 +58,12 @@ export function MaterialUseRow({ name, unit, measuredInKg, needed, gramsPerShopp
           onChange={(event) => onChange({ ...current, used: event.target.value })} />
         <span className="text-sm">{unit}</span>
       </div>
+      {packsKg && (
+        <div className="rounded-md border bg-muted/40 px-3 py-2">
+          <p className="text-xs text-muted-foreground">Total weight of the packs</p>
+          <p className="text-lg font-semibold tabular-nums">{`${count(Number(needed))} packs × ${new Big(gramsPerShopper!).toString()} g = ${packsKg} kg`}</p>
+        </div>
+      )}
       {shopper && (
         <p className="text-sm text-muted-foreground">{`Expected ${count(shopper.expected)} · Actual ${count(shopper.actual)} · Loss ${count(shopper.loss)} (${shopper.lossPercent}%)`}</p>
       )}
