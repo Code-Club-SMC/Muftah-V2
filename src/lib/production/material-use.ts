@@ -33,8 +33,6 @@ export const ADJUSTMENT_REASONS = [
   { code: "other", label: "Other" },
 ] as const;
 
-export const SHOPPER_OVER_WARNING = "More packs than this weight should give. Check the shopper weight in material setup.";
-
 export function reasonCodes<T extends readonly Reason[]>(list: T) {
   return list.map((reason) => reason.code) as unknown as [T[number]["code"], ...T[number]["code"][]];
 }
@@ -70,27 +68,29 @@ export function mixingUseChange(formula: string, used: string) {
   return { kind: "same" as const, quantity: "0.000" };
 }
 
-export function checkPiecesUse(input: { name: string; needed: string; used: string; reason?: string | null; note?: string | null }) {
-  let used: Big;
-  try { used = new Big(lotQuantity(input.used)); } catch { return [`${input.name}: enter the quantity used as a number with up to 3 decimals`]; }
-  if (used.lt(input.needed)) return [`${input.name}: used can't be less than needed (${new Big(input.needed).toString()}). Check the pack count instead.`];
-  if (used.gt(input.needed)) {
+// Counted packaging: the operator types the count taken for this packing.
+// Above needed is loss and needs a reason. Below needed is allowed: the packs exist,
+// so stock still gives the needed count. Nothing goes back to stock.
+export function checkTakenPieces(input: { name: string; needed: string; taken: string; reason?: string | null; note?: string | null }) {
+  if (!input.taken.trim()) return [`${input.name}: enter the count taken`];
+  let taken: Big;
+  try { taken = new Big(lotQuantity(input.taken)); } catch { return [`${input.name}: enter the count taken as a number with up to 3 decimals`]; }
+  if (taken.gt(input.needed)) {
     const error = checkReason(PACKING_REASONS, input.reason, input.note, `extra ${input.name}`);
     return error ? [error] : [];
   }
   return [];
 }
 
-export function shopperNumbers(input: { kgUsed: string; gramsPerShopper: string; actualPacks: number }) {
-  const grams = new Big(input.gramsPerShopper || 0);
-  if (grams.lte(0)) throw new Error("Set the weight of one shopper in material setup");
-  let kg: Big;
-  try { kg = new Big(lotQuantity(input.kgUsed, "KG used")); } catch { throw new Error("Enter the KG of shopper used"); }
-  if (kg.lte(0)) throw new Error("Enter the KG of shopper used");
-  const expected = kg.times(1000).div(grams).round(0, Big.roundDown).toNumber();
-  const loss = expected - input.actualPacks;
-  const lossPercent = expected > 0 ? new Big(loss).times(100).div(expected).round(1, Big.roundHalfUp).toFixed(1) : "0.0";
-  return { expected, actual: input.actualPacks, loss, lossPercent, moreThanExpected: loss < 0 };
+export function piecesUse(needed: string, taken: string) {
+  const need = new Big(needed);
+  const got = new Big(lotQuantity(taken, "Count taken"));
+  const zero = new Big(0);
+  return {
+    fromStock: (got.gt(need) ? got : need).toFixed(3),
+    loss: (got.gt(need) ? got.minus(need) : zero).toFixed(3),
+    short: (need.gt(got) ? need.minus(got) : zero).toFixed(3),
+  };
 }
 
 // What one batch took at start, per chemical, in the order it took it.

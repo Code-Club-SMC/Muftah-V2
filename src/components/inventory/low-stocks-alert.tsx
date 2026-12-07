@@ -47,7 +47,12 @@ export const LowStockAlerts = () => {
                     key={alert.id}
                     className="flex flex-col gap-1 rounded border p-2 text-sm"
                   >
-                    <p className="font-medium">{alert.materialName}</p>
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="font-medium">{alert.materialName}</p>
+                      <Badge variant="secondary" className="shrink-0">
+                        {alert.kindLabel}
+                      </Badge>
+                    </div>
                     <p className="text-xs text-muted-foreground">
                       {alert.warehouseName}
                     </p>

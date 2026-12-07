@@ -50,7 +50,7 @@ export async function withLots(tx: Tx, input: Omit<BatchPackingInput, "lotPicks"
   }), []);
   const lotPicks = await Promise.all([...needs].sort(([a], [b]) => a.localeCompare(b)).map(async ([materialId, need]) => {
     const [lot] = await listLotBalances(tx, run.warehouseId, { materialType: "packaging", materialId });
-    return { materialId, picks: [{ lotId: lot.lotId, quantity: need.total.toString() }] };
+    return { materialId, taken: need.total.toString(), picks: [{ lotId: lot.lotId, quantity: need.total.toString() }] };
   }));
   return { ...input, lotPicks };
 }

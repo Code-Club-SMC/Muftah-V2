@@ -60,8 +60,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("batch packing isolated PostgreS
     // Leave one carton in the older lot, so taking one from each is oldest first.
     await moveLotStock(tx, { ref: cartonRef, lotId: f.cartonLot.id, warehouseId: f.warehouse.id, delta: "-999", sourceType: "adjustment" });
     const lotPicks = [
-      { materialId: f.primary.id, picks: [{ lotId: f.packLot.id, quantity: "80" }] },
-      { materialId: f.master.id, picks: [{ lotId: f.cartonLot.id, quantity: "1" }, { lotId: dearer.id, quantity: "1" }] },
+      { materialId: f.primary.id, taken: "80", picks: [{ lotId: f.packLot.id, quantity: "80" }] },
+      { materialId: f.master.id, taken: "2", picks: [{ lotId: f.cartonLot.id, quantity: "1" }, { lotId: dearer.id, quantity: "1" }] },
     ];
     const result = await record(tx, { ...f.input, lines: [{ recipeId: f.formats[0].id, fullCartons: 2, partialPacks: 0, loosePacks: 0 }], lotPicks }, f.actor);
     const [allocation] = await tx.select().from(packagingAllocations).where(eq(packagingAllocations.packingReceiptId, result.receiptId));
@@ -79,8 +79,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("batch packing isolated PostgreS
     await moveLotStock(tx, { ref: cartonRef, lotId: f.cartonLot.id, warehouseId: f.warehouse.id, delta: "-999", sourceType: "adjustment" });
     const lines = [{ recipeId: f.formats[0].id, fullCartons: 1, partialPacks: 0, loosePacks: 0 }, { recipeId: f.formats[1].id, fullCartons: 1, partialPacks: 0, loosePacks: 0 }];
     const lotPicks = [
-      { materialId: f.primary.id, picks: [{ lotId: f.packLot.id, quantity: "60" }] },
-      { materialId: f.master.id, picks: [{ lotId: f.cartonLot.id, quantity: "1" }, { lotId: dearer.id, quantity: "1" }] },
+      { materialId: f.primary.id, taken: "60", picks: [{ lotId: f.packLot.id, quantity: "60" }] },
+      { materialId: f.master.id, taken: "2", picks: [{ lotId: f.cartonLot.id, quantity: "1" }, { lotId: dearer.id, quantity: "1" }] },
     ];
     const result = await record(tx, { ...f.input, lines, lotPicks }, f.actor);
     const allocations = await tx.select().from(packagingAllocations).where(eq(packagingAllocations.packingReceiptId, result.receiptId));
@@ -91,7 +91,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("batch packing isolated PostgreS
     expect(allocations.reduce((sum, row) => sum + Number(row.totalPackagingCost), 0)).toBe(131);
   }));
   it("refuses packing when picks do not cover a material", async () => fixture(async (tx, f) => {
-    const lotPicks = [{ materialId: f.primary.id, picks: [{ lotId: f.packLot.id, quantity: "80" }] }];
+    const lotPicks = [{ materialId: f.primary.id, taken: "80", picks: [{ lotId: f.packLot.id, quantity: "80" }] }];
     await expect(record(tx, { ...f.input, lines: [{ recipeId: f.formats[0].id, fullCartons: 2, partialPacks: 0, loosePacks: 0 }], lotPicks }, f.actor)).rejects.toThrow("Pick lots for");
   }));
   it("rolls back all lines on shortages and rejects wrong formulas, assignment and read-only permission", async () => fixture(async (tx, f) => {

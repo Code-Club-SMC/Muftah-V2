@@ -1,8 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { batchPackingReceipts, formulas, mixingRuns, packagingAllocations } from "@/db/schemas/production-schema";
+import { batchPackingReceipts, formulas, mixingRuns, packagingAllocations, packingFilmRolls } from "@/db/schemas/production-schema";
 import { packagingMaterials, recipePackaging, recipes } from "@/db/schemas/inventory-schema";
 import { requireAuthMiddleware } from "@/lib/middlewares";
 import { authorizePacking, packingAvailability } from "./batch-packing-core.server";
@@ -25,6 +25,14 @@ export const getBatchPackingContextFn = createServerFn()
     const formats = await tx.select().from(recipes).where(and(eq(recipes.formulaId, run.formulaId), eq(recipes.productId, formula.productId), eq(recipes.isActive, true))).orderBy(recipes.name);
     const receipts = await tx.select().from(batchPackingReceipts).where(eq(batchPackingReceipts.mixingRunId, run.id)).orderBy(desc(batchPackingReceipts.recordedAt));
     const allocations = await tx.select().from(packagingAllocations).where(eq(packagingAllocations.mixingRunId, run.id));
+    const rolls = receipts.length ? await tx.select({
+      receiptId: packingFilmRolls.receiptId, material: packagingMaterials.name, position: packingFilmRolls.position,
+      weightKg: packingFilmRolls.weightKg, packs: packingFilmRolls.packs, filmUsedKg: packingFilmRolls.filmUsedKg,
+      finished: packingFilmRolls.finished, lossKg: packingFilmRolls.lossKg,
+    }).from(packingFilmRolls)
+      .innerJoin(packagingMaterials, eq(packagingMaterials.id, packingFilmRolls.materialId))
+      .where(inArray(packingFilmRolls.receiptId, receipts.map(receipt => receipt.id)))
+      .orderBy(asc(packagingMaterials.name), asc(packingFilmRolls.position)) : [];
     const extras = formats.length ? await tx.select().from(recipePackaging).where(inArray(recipePackaging.recipeId, formats.map(format => format.id))) : [];
     const materials = await tx.select({ id: packagingMaterials.id, name: packagingMaterials.name, measuredInKg: packagingMaterials.measuredInKg, weightPerPack: packagingMaterials.weightPerPack }).from(packagingMaterials);
     return {
@@ -39,6 +47,7 @@ export const getBatchPackingContextFn = createServerFn()
         return {
           id: receipt.id, requestId: receipt.requestId, recordedAt: receipt.recordedAt,
           totalPacks: receipt.totalPacks, bulkConsumed: receipt.bulkConsumed, lossBulk: receipt.lossBulk,
+          filmRolls: rolls.filter(roll => roll.receiptId === receipt.id).map(({ receiptId: _receiptId, ...roll }) => roll),
           costs: seesCosts ? summarizePackingCosts(receiptAllocations) : null,
           lines: receiptAllocations.map(allocation => ({
             name: (allocation.formatSnapshot as { name: string }).name,

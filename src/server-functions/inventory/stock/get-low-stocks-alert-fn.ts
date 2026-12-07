@@ -11,6 +11,7 @@ import {
 import { requireFactoryFloorViewMiddleware } from "@/lib/middlewares";
 import { packagingUnitSql } from "@/lib/inventory/material-units.server";
 import { stockStatus } from "@/lib/inventory/stock-status";
+import { packagingKindLabel } from "@/lib/inventory/packaging-kind";
 import { finishedAvailableUnits } from "@/lib/inventory/finished-stock-availability.server";
 
 export const getLowStockAlertsFn = createServerFn()
@@ -49,6 +50,8 @@ export const getLowStockAlertsFn = createServerFn()
           currentStock: sql<string>`coalesce(${materialStock.quantity}, 0)::text`,
           minLevel: sql<string>`${packagingMaterials.minimumStockLevel}::text`,
           unit: packagingUnitSql(packagingMaterials.measuredInKg),
+          type: packagingMaterials.type,
+          packagingKind: packagingMaterials.packagingKind,
         })
         .from(packagingMaterials)
         .leftJoin(
@@ -69,15 +72,21 @@ export const getLowStockAlertsFn = createServerFn()
       finishedAvailableUnits(floor.id),
     ]);
     const rows = [
-      ...raw.map((row) => ({ ...row, materialType: "raw" as const })),
-      ...packaging.map((row) => ({
+      ...raw.map((row) => ({
+        ...row,
+        materialType: "raw" as const,
+        kindLabel: "Chemical",
+      })),
+      ...packaging.map(({ type, packagingKind, ...row }) => ({
         ...row,
         materialType: "packaging" as const,
+        kindLabel: packagingKindLabel({ type, packagingKind }),
       })),
       ...formats.map((row) => ({
         materialId: row.id,
         materialName: row.name,
         materialType: "finished" as const,
+        kindLabel: "Finished product",
         currentStock: String(available.get(row.id) ?? 0),
         minLevel: String(row.minimumStockLevel ?? 0),
         unit: "Units",

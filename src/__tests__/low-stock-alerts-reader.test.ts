@@ -28,7 +28,7 @@ vi.mock("@/db", async () => {
         ],
       };
     if (sql.includes('from "packaging_materials"'))
-      return { rows: [["kg", "Shopper", "0", "0", "kg"]] };
+      return { rows: [["kg", "Shopper", "0", "0", "kg", "primary", "shopper"]] };
     if (sql.includes('from "recipes"'))
       return {
         rows: [
@@ -77,7 +77,12 @@ describe("stock alerts authoritative reads", () => {
       currentStock: "0",
       unit: "kg",
       status: "out",
+      kindLabel: "Shopper",
     });
+    expect(rows.find((r) => r.materialId === "c")?.kindLabel).toBe("Chemical");
+    expect(rows.find((r) => r.materialId === "recipe")?.kindLabel).toBe(
+      "Finished product",
+    );
     expect(mocks.queries).toHaveLength(4);
     for (const table of ["chemicals", "packaging_materials"]) {
       const query = mocks.queries.find((q) =>
