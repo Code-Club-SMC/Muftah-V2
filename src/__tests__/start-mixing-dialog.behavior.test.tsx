@@ -29,4 +29,23 @@ describe("StartMixingDialogBody", () => {
     fireEvent.click(start);
     expect(onStart).toHaveBeenCalledWith([{ materialId: "soda", picks: expect.arrayContaining([{ lotId: "a", quantity: "120" }, { lotId: "b", quantity: "80" }]) }]);
   });
+
+  it("lets the operator change an ingredient amount and re-fills lots for it", () => {
+    const onStart = vi.fn();
+    render(<StartMixingDialogBody materials={[{ chemicalId: "soda", name: "Soda Ash", unit: "kg", quantity: "200.000" }]} lots={lots} pending={false} onStart={onStart} />);
+    const start = screen.getByRole<HTMLButtonElement>("button", { name: "Start Mixing Batch" });
+    const amount = screen.getByLabelText("Soda Ash amount (kg)") as HTMLInputElement;
+    expect(amount.value).toBe("200");
+    expect(screen.getByText("Formula: 200 kg")).toBeTruthy();
+    fireEvent.change(amount, { target: { value: "150" } });
+    // The untouched pre-fill follows the new amount.
+    expect((screen.getByLabelText("Lot 1 Oct, 120 kg here") as HTMLInputElement).value).toBe("120.000");
+    expect((screen.getByLabelText("Lot 20 Oct, 80 kg here") as HTMLInputElement).value).toBe("30.000");
+    expect(start.disabled).toBe(false);
+    fireEvent.change(amount, { target: { value: "0" } });
+    expect(start.disabled).toBe(true);
+    fireEvent.change(amount, { target: { value: "150" } });
+    fireEvent.click(start);
+    expect(onStart).toHaveBeenCalledWith([{ materialId: "soda", picks: expect.arrayContaining([{ lotId: "a", quantity: "120.000" }, { lotId: "b", quantity: "30.000" }]) }]);
+  });
 });
