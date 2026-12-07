@@ -121,9 +121,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("actual material use, whole flow
       mixingRunId: run.id, requestId: randomUUID(), packedAt: new Date("2026-10-30T09:00:00Z"), lossBulk: "0",
       lines: [{ recipeId: f.format.id, fullCartons: 45, partialPacks: 0, loosePacks: 0 }],
       lotPicks: [
-        { materialId: f.shopper.id, used: "1.2", picks: [{ lotId: f.lots.shopper.id, quantity: "1.2" }] },
-        { materialId: f.cap.id, used: "1110", reason: "broken", picks: [{ lotId: f.lots.cap.id, quantity: "1110" }] },
-        { materialId: f.carton.id, used: "45", picks: [{ lotId: f.lots.carton.id, quantity: "45" }] },
+        { materialId: f.shopper.id, rolls: [{ weightKg: "1.2", finished: true }], picks: [{ lotId: f.lots.shopper.id, quantity: "1.2" }] },
+        { materialId: f.cap.id, taken: "1110", reason: "broken", picks: [{ lotId: f.lots.cap.id, quantity: "1110" }] },
+        { materialId: f.carton.id, taken: "45", picks: [{ lotId: f.lots.carton.id, quantity: "45" }] },
       ],
     }, { id: f.actor.id, permissions: ["manufacturing.run.manage"] });
     const use = await tx.select().from(packingMaterialUse).where(eq(packingMaterialUse.receiptId, packed.receiptId));

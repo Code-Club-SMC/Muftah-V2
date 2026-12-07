@@ -1,22 +1,25 @@
 import Big from "big.js";
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { db } from "@/db";
-import { batchPackingReceipts, formulas, mixingRuns, packagingAllocations, packagingMaterialsUsed, packingMaterialUse, outsidePackMovements } from "@/db/schemas/production-schema";
+import { batchPackingReceipts, formulas, mixingRuns, packagingAllocations, packagingMaterialsUsed, packingMaterialUse, packingFilmRolls, outsidePackMovements } from "@/db/schemas/production-schema";
 import { finishedGoodsStock, inventoryAuditLog, packagingMaterials, recipePackaging, recipes, warehouses, wacHistory } from "@/db/schemas/inventory-schema";
 import { cartons, adjustmentLog } from "@/db/schemas/manufacturing-schema";
 import { calculatePackingLine, packingBulk, packingMaterialNeeds } from "@/lib/production/batch-packing";
 import { materialLotPicksSchema } from "@/lib/inventory/material-lots";
 import { lockMaterialStock, takeLotPicks } from "@/lib/inventory/material-lots.server";
 import { packagingUnit } from "@/lib/inventory/material-units";
-import { PACKING_REASONS, POWDER_LOSS_REASONS, checkPiecesUse, checkReason, reasonCodes, shopperNumbers } from "@/lib/production/material-use";
+import { PACKING_REASONS, POWDER_LOSS_REASONS, checkReason, checkTakenPieces, piecesUse, reasonCodes } from "@/lib/production/material-use";
+import { MAX_FILM_ROLLS, filmRollInputSchema, filmRollUse } from "@/lib/production/film-rolls";
 import { lockFinishedGoods } from "@/lib/production/finished-goods-lock.server";
 import { hasPermission } from "@/lib/rbac";
 import { z } from "zod";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-// Used is what really went in. Pieces default to needed; shoppers in KG must always be typed.
+// Counted packaging: taken is the count the operator took (missing means taken = needed).
+// Film in KG: the rolls put on the machine, each weighed by hand.
 export const packingMaterialUseSchema = materialLotPicksSchema.extend({
-  used: z.string().trim().regex(/^\d+(?:\.\d{1,3})?$/, "Use a number with up to 3 decimals").optional(),
+  taken: z.string().trim().regex(/^\d+(?:\.\d{1,3})?$/, "Use a number with up to 3 decimals").optional(),
+  rolls: z.array(filmRollInputSchema).max(MAX_FILM_ROLLS).optional(),
   reason: z.enum(reasonCodes(PACKING_REASONS)).optional(),
   note: z.string().trim().max(500).optional(),
 });
@@ -82,6 +85,7 @@ export async function recordBatchPackingCore(tx: Tx, input: BatchPackingInput, a
   // Shares are assigned cumulatively so quantities and cents add up to what each lot gave.
   const usageByFormat = new Map<string, { materialId: string; lotId: string; unitPrice: string; quantity: string; totalCost: string }[]>();
   const useRows: Omit<typeof packingMaterialUse.$inferInsert, "receiptId">[] = [];
+  const rollRows: Omit<typeof packingFilmRolls.$inferInsert, "receiptId">[] = [];
   for (const [materialId, need] of [...needs].sort(([a], [b]) => a.localeCompare(b))) {
     const material = materials.find(row => row.id === materialId);
     if (!material) throw new Error("Packaging material not found");
@@ -90,27 +94,33 @@ export async function recordBatchPackingCore(tx: Tx, input: BatchPackingInput, a
     if (!chosen) throw new Error(`Pick lots for ${material.name}`);
     const needed = packingBulk(need.total.toString(), "Packaging material quantity");
     let used: string;
-    let shopper: ReturnType<typeof shopperNumbers> | null = null;
+    let extra: Big;
+    let taken: string | null = null;
+    let film: ReturnType<typeof filmRollUse> | null = null;
     if (material.measuredInKg) {
-      // Shoppers are weighed: the operator always types the KG, never pre-filled.
-      if (!chosen.used || new Big(chosen.used).lte(0)) throw new Error(`${material.name}: enter the KG used`);
-      used = packingBulk(chosen.used, `${material.name} KG used`);
-      shopper = shopperNumbers({ kgUsed: used, gramsPerShopper: material.weightPerPack ?? "0", actualPacks: need.total.toNumber() });
+      // Film: a finished roll comes out whole and its leftover is loss. An unfinished roll gives only what its packs used.
+      film = filmRollUse({ name: material.name, rolls: chosen.rolls ?? [], totalPacks: need.total.toNumber(), gramsPerPack: material.weightPerPack });
+      used = film.takenKg;
+      extra = new Big(film.lossKg);
     } else {
-      used = chosen.used ? packingBulk(chosen.used, `${material.name} used`) : needed;
-      const errors = checkPiecesUse({ name: material.name, needed, used, reason: chosen.reason, note: chosen.note });
+      // Counted: above needed is loss. Below needed still takes the needed count, because the packs exist.
+      const typed = chosen.taken ?? needed;
+      const errors = checkTakenPieces({ name: material.name, needed, taken: typed, reason: chosen.reason, note: chosen.note });
       if (errors.length) throw new Error(errors.join("; "));
+      const pieces = piecesUse(needed, typed);
+      taken = new Big(typed).toFixed(3);
+      used = pieces.fromStock;
+      extra = new Big(pieces.loss);
     }
     const picked = await takeLotPicks(tx, { warehouseId: run.warehouseId, ref: { materialType: "packaging", materialId }, name: material.name, unit, required: used, picks: chosen.picks, sourceType: "packing", sourceId: data.requestId, oldestFirst: true });
     const totalCost = picked.reduce((sum, lot) => sum.plus(lot.totalCost), new Big(0));
-    const extra = shopper ? new Big(0) : new Big(used).minus(needed);
-    // Cost of what went beyond the need: extra pieces, or shoppers the weight should have given.
-    const extraCost = shopper
-      ? (shopper.loss > 0 ? totalCost.times(shopper.loss).div(shopper.expected).round(2) : new Big(0))
-      : totalCost.times(extra).div(used).round(2);
-    useRows.push({ materialId, measuredInKg: material.measuredInKg, neededQuantity: needed, usedQuantity: used, extraQuantity: extra.toFixed(3), extraCost: extraCost.toFixed(2), totalCost: totalCost.toFixed(2),
-      reason: extra.gt(0) ? chosen.reason! : null, note: extra.gt(0) ? chosen.note || null : null,
-      shopperWeightGrams: shopper ? new Big(material.weightPerPack!).toFixed(3) : null, expectedShoppers: shopper?.expected ?? null, actualShoppers: shopper?.actual ?? null, lossShoppers: shopper?.loss ?? null });
+    // Cost of the loss: lost film KG or extra pieces, as a share of what left stock.
+    const extraCost = extra.gt(0) ? totalCost.times(extra).div(used).round(2) : new Big(0);
+    const lossReason = !film && extra.gt(0);
+    useRows.push({ materialId, measuredInKg: material.measuredInKg, neededQuantity: needed, usedQuantity: used, takenQuantity: taken, extraQuantity: extra.toFixed(3), extraCost: extraCost.toFixed(2), totalCost: totalCost.toFixed(2),
+      reason: lossReason ? chosen.reason! : null, note: lossReason ? chosen.note || null : null,
+      shopperWeightGrams: film ? new Big(material.weightPerPack!).toFixed(3) : null, expectedShoppers: film?.shoppers.expected ?? null, actualShoppers: film?.shoppers.actual ?? null, lossShoppers: film?.shoppers.loss ?? null });
+    if (film) rollRows.push(...film.rolls.map(roll => ({ materialId, position: roll.position, weightKg: roll.weightKg, packs: roll.packs, filmUsedKg: roll.filmUsedKg, finished: roll.finished, lossKg: roll.lossKg })));
     for (const lot of picked) {
       let share = new Big(0);
       let assignedQuantity = new Big(0);
@@ -141,6 +151,7 @@ export async function recordBatchPackingCore(tx: Tx, input: BatchPackingInput, a
   if (remainingCost.lt(0) || chemicalTotal.lt(0)) throw new Error("Existing packing cost reservations require reconciliation before recording packing");
   const [receipt] = await tx.insert(batchPackingReceipts).values({ mixingRunId: run.id, requestId: data.requestId, requestPayload: payload, actorId: actor.id, packedAt: data.packedAt, bulkConsumed: consumed.toFixed(3), lossBulk, lossReasonCode: data.lossReason ?? null, lossReason: data.lossNote?.trim() || null, totalPacks, costAudit: { chemicalCost: chemicalTotal.toFixed(2), lossCostPolicy: "Loss chemical cost is absorbed by this receipt's outputs, apportioned by actual bulk consumed" } }).returning();
   if (useRows.length) await tx.insert(packingMaterialUse).values(useRows.map(row => ({ ...row, receiptId: receipt.id })));
+  if (rollRows.length) await tx.insert(packingFilmRolls).values(rollRows.map(row => ({ ...row, receiptId: receipt.id })));
   let assignedChemical = new Big(0);
   let assignedBulk = new Big(0);
   for (const item of prepared) {
