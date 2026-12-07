@@ -3,7 +3,7 @@ import fc from "fast-check";
 import Big from "big.js";
 import {
   ADJUSTMENT_REASONS, MIXING_REASONS, PACKING_REASONS, POWDER_LOSS_REASONS,
-  adjustmentReasonsFor, checkAdjustmentReason, checkPiecesUse, checkReason, groupFormulaUse,
+  adjustmentReasonsFor, checkAdjustmentReason, checkReason, checkTakenPieces, groupFormulaUse, piecesUse,
   mixingUseChange, reasonCodes, reasonLabel, shopperNumbers,
 } from "./material-use";
 import { packagingUnit } from "@/lib/inventory/material-units";
@@ -69,12 +69,19 @@ describe("mixing use", () => {
 });
 
 describe("packing use", () => {
-  it("blocks pieces below needed and asks a reason above needed", () => {
-    expect(checkPiecesUse({ name: "Cap 38mm", needed: "1080", used: "1000" })).toEqual(["Cap 38mm: used can't be less than needed (1080). Check the pack count instead."]);
-    expect(checkPiecesUse({ name: "Cap 38mm", needed: "1080", used: "1110" })).toEqual(["Pick a reason for extra Cap 38mm"]);
-    expect(checkPiecesUse({ name: "Cap 38mm", needed: "1080", used: "1110", reason: "broken" })).toEqual([]);
-    expect(checkPiecesUse({ name: "Cap 38mm", needed: "1080", used: "1080" })).toEqual([]);
-    expect(checkPiecesUse({ name: "Cap 38mm", needed: "1080", used: "abc" })).toEqual(["Cap 38mm: enter the quantity used as a number with up to 3 decimals"]);
+  it("asks for the count taken, a reason only above needed, and allows fewer than needed", () => {
+    expect(checkTakenPieces({ name: "Cap 38mm", needed: "1080", taken: "" })).toEqual(["Cap 38mm: enter the count taken"]);
+    expect(checkTakenPieces({ name: "Cap 38mm", needed: "1080", taken: "abc" })).toEqual(["Cap 38mm: enter the count taken as a number with up to 3 decimals"]);
+    expect(checkTakenPieces({ name: "Cap 38mm", needed: "1080", taken: "1110" })).toEqual(["Pick a reason for extra Cap 38mm"]);
+    expect(checkTakenPieces({ name: "Cap 38mm", needed: "1080", taken: "1110", reason: "broken" })).toEqual([]);
+    expect(checkTakenPieces({ name: "Cap 38mm", needed: "1080", taken: "1080" })).toEqual([]);
+    expect(checkTakenPieces({ name: "Cap 38mm", needed: "1080", taken: "1000" })).toEqual([]);
+  });
+
+  it("takes the larger of taken and needed from stock", () => {
+    expect(piecesUse("1000", "1010")).toEqual({ fromStock: "1010.000", loss: "10.000", short: "0.000" });
+    expect(piecesUse("1000", "990")).toEqual({ fromStock: "1000.000", loss: "0.000", short: "10.000" });
+    expect(piecesUse("41", "41")).toEqual({ fromStock: "41.000", loss: "0.000", short: "0.000" });
   });
 
   it("works out shoppers from KG", () => {
