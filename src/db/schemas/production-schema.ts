@@ -609,7 +609,9 @@ export const batchPackingReceipts = pgTable("batch_packing_receipts", {
 }, t => ({ requestIdx: uniqueIndex("batch_packing_request_idx").on(t.mixingRunId, t.requestId) }));
 
 // Needed vs real use for every packaging material in one packing entry.
-// Shoppers in KG: needed is the pack count, used is KG, and the shopper columns are filled.
+// Counted packaging: used is what left stock (the larger of taken and needed); extra is the loss.
+// Film in KG: needed is the pack count, used is the KG out of stock, extra is the KG lost,
+// and the shopper columns hold the same loss counted as packs. Rolls are in packing_film_rolls.
 export const packingMaterialUse = pgTable("packing_material_use", {
   id: text("id").primaryKey().$defaultFn(() => createId()),
   receiptId: text("receipt_id").notNull().references(() => batchPackingReceipts.id),
@@ -617,6 +619,8 @@ export const packingMaterialUse = pgTable("packing_material_use", {
   measuredInKg: boolean("measured_in_kg").notNull(),
   neededQuantity: decimal("needed_quantity", { precision: 12, scale: 3 }).notNull(),
   usedQuantity: decimal("used_quantity", { precision: 12, scale: 3 }).notNull(),
+  // Counted packaging only: the count the operator took. Null on older rows and on film.
+  takenQuantity: decimal("taken_quantity", { precision: 12, scale: 3 }),
   extraQuantity: decimal("extra_quantity", { precision: 12, scale: 3 }).notNull().default("0"),
   extraCost: decimal("extra_cost", { precision: 12, scale: 2 }).notNull().default("0"), // cost of extra pieces or lost shoppers
   totalCost: decimal("total_cost", { precision: 12, scale: 2 }).notNull(),
@@ -628,6 +632,21 @@ export const packingMaterialUse = pgTable("packing_material_use", {
   lossShoppers: integer("loss_shoppers"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, t => ({ receiptMaterialIdx: uniqueIndex("packing_material_use_receipt_material_idx").on(t.receiptId, t.materialId) }));
+
+// Each film roll put on the machine for one packing entry. Weight is typed by hand.
+// A finished roll's leftover is loss. An unfinished roll has no loss.
+export const packingFilmRolls = pgTable("packing_film_rolls", {
+  id: text("id").primaryKey().$defaultFn(() => createId()),
+  receiptId: text("receipt_id").notNull().references(() => batchPackingReceipts.id),
+  materialId: text("material_id").notNull().references(() => packagingMaterials.id),
+  position: integer("position").notNull(),
+  weightKg: decimal("weight_kg", { precision: 12, scale: 3 }).notNull(),
+  packs: integer("packs").notNull(),
+  filmUsedKg: decimal("film_used_kg", { precision: 12, scale: 3 }).notNull(),
+  finished: boolean("finished").notNull(),
+  lossKg: decimal("loss_kg", { precision: 12, scale: 3 }).notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, t => ({ receiptRollIdx: uniqueIndex("packing_film_rolls_receipt_roll_idx").on(t.receiptId, t.materialId, t.position) }));
 
 // Separate evidence for packs that were never placed inside a carton.
 export const outsidePackMovements = pgTable("outside_pack_movements", {
