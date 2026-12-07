@@ -18,7 +18,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("packing with actual use", () =>
     await moveLotStock(tx, { ref: shopperRef, lotId: f.packLot.id, warehouseId: f.warehouse.id, delta: "-10000", sourceType: "adjustment" });
     // 27 cartons × 40 = 1,080 packs of 1 g film.
     const lines = [{ recipeId: f.formats[0].id, fullCartons: 27, partialPacks: 0, loosePacks: 0 }];
-    const carton = { materialId: f.master.id, picks: [{ lotId: f.cartonLot.id, quantity: "27" }] };
+    const carton = { materialId: f.master.id, taken: "27", picks: [{ lotId: f.cartonLot.id, quantity: "27" }] };
     const film = (rolls: { weightKg: string; finished: boolean; packs?: number }[], quantity: string) =>
       ({ materialId: f.primary.id, rolls, picks: [{ lotId: shopperLot.id, quantity }] });
     await expect(recordBatchPackingCore(tx, { ...f.input, lines, lotPicks: [{ materialId: f.primary.id, picks: [{ lotId: shopperLot.id, quantity: "1" }] }, carton] }, f.actor))
@@ -42,6 +42,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("packing with actual use", () =>
     const lines = [{ recipeId: f.formats[0].id, fullCartons: 2, partialPacks: 0, loosePacks: 0 }]; // 80 packs, 2 cartons
     const carton = { materialId: f.master.id, taken: "2", picks: [{ lotId: f.cartonLot.id, quantity: "2" }] };
     const pouch = (taken: string, quantity: string, reason?: "broken") => ({ materialId: f.primary.id, taken, ...(reason ? { reason } : {}), picks: [{ lotId: f.packLot.id, quantity }] });
+    await expect(recordBatchPackingCore(tx, { ...f.input, lines, lotPicks: [{ materialId: f.primary.id, picks: [{ lotId: f.packLot.id, quantity: "80" }] }, carton] }, f.actor)).rejects.toThrow("enter the count taken");
     await expect(recordBatchPackingCore(tx, { ...f.input, lines, lotPicks: [pouch("83", "83"), carton] }, f.actor)).rejects.toThrow("Pick a reason for extra");
     await expect(recordBatchPackingCore(tx, { ...f.input, lines, lotPicks: [pouch("83", "80", "broken"), carton] }, f.actor)).rejects.toThrow("but 83 pcs is needed");
     const over = await recordBatchPackingCore(tx, { ...f.input, lines, lotPicks: [pouch("83", "83", "broken"), carton] }, f.actor);

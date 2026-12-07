@@ -15,10 +15,10 @@ import { hasPermission } from "@/lib/rbac";
 import { z } from "zod";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-// Counted packaging: taken is the count the operator took (missing means taken = needed).
+// Counted packaging: taken is the count the operator took. It is always required.
 // Film in KG: the rolls put on the machine, each weighed by hand.
 export const packingMaterialUseSchema = materialLotPicksSchema.extend({
-  taken: z.string().trim().regex(/^\d+(?:\.\d{1,3})?$/, "Use a number with up to 3 decimals").optional(),
+  taken: z.string().trim().regex(/^(?:\d+(?:\.\d{1,3})?)?$/, "Use a number with up to 3 decimals").optional(),
   rolls: z.array(filmRollInputSchema).max(MAX_FILM_ROLLS).optional(),
   reason: z.enum(reasonCodes(PACKING_REASONS)).optional(),
   note: z.string().trim().max(500).optional(),
@@ -104,7 +104,7 @@ export async function recordBatchPackingCore(tx: Tx, input: BatchPackingInput, a
       extra = new Big(film.lossKg);
     } else {
       // Counted: above needed is loss. Below needed still takes the needed count, because the packs exist.
-      const typed = chosen.taken ?? needed;
+      const typed = chosen.taken ?? "";
       const errors = checkTakenPieces({ name: material.name, needed, taken: typed, reason: chosen.reason, note: chosen.note });
       if (errors.length) throw new Error(errors.join("; "));
       const pieces = piecesUse(needed, typed);
