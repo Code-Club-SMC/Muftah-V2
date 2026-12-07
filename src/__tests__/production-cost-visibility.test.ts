@@ -104,6 +104,7 @@ describe("production cost visibility at the server boundary", () => {
             query.where = () => query;
             query.for = () => query;
             query.orderBy = () => query;
+            query.innerJoin = () => query;
             return query;
           },
         }),
