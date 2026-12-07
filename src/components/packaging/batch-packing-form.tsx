@@ -1036,6 +1036,15 @@ export function BatchPackingEditor({
                     </li>
                   ))}
                 </ul>
+                {(receipt.filmRolls?.length ?? 0) > 0 && (
+                  <ul className="flex flex-col gap-1 text-sm text-muted-foreground">
+                    {receipt.filmRolls.map((roll) => (
+                      <li key={`${roll.material}-${roll.position}`} className="tabular-nums">
+                        {`${roll.material} roll ${roll.position}: ${roll.weightKg} kg · ${roll.packs.toLocaleString("en-US")} packs · ${roll.finished ? `finished · loss ${roll.lossKg} kg` : `used ${roll.filmUsedKg} kg`}`}
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {receipt.costs && (
                   <div className="flex flex-col gap-3">
                     <Separator />

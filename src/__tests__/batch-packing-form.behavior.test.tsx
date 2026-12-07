@@ -411,4 +411,23 @@ describe("batch packing operator form", () => {
       { materialId: "pouch", picks: [{ lotId: "pouch-a", quantity: "103.000" }], taken: "103", reason: "torn" },
     ]);
   });
+
+  it("shows each saved film roll with its loss", async () => {
+    mocks.context.mockResolvedValue({
+      ...context(),
+      receipts: [{
+        id: "receipt-1", requestId: "saved-1", recordedAt: "2026-11-07T08:00:00Z",
+        totalPacks: 6000, bulkConsumed: "300.000", lossBulk: "0.000", costs: null,
+        lines: [{ name: "Rs.100", fullCartons: 150, partialPacks: 0, loosePacks: 0, actualBulk: "300.000", costs: null }],
+        filmRolls: [
+          { material: "Film", position: 1, weightKg: "30.000", packs: 5800, filmUsedKg: "29.000", finished: true, lossKg: "1.000" },
+          { material: "Film", position: 2, weightKg: "20.000", packs: 200, filmUsedKg: "1.000", finished: false, lossKg: "0.000" },
+        ],
+      }],
+    });
+    mount();
+    const recorded = await screen.findByRole("region", { name: "Recorded packing" });
+    expect(within(recorded).getByText("Film roll 1: 30.000 kg · 5,800 packs · finished · loss 1.000 kg")).toBeTruthy();
+    expect(within(recorded).getByText("Film roll 2: 20.000 kg · 200 packs · used 1.000 kg")).toBeTruthy();
+  });
 });
