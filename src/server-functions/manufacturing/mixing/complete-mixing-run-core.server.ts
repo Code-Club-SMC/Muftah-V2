@@ -69,7 +69,7 @@ export async function completeMixingRunCore(
       for (const row of picked) {
         extraCost = extraCost.plus(row.totalCost);
         await tx.insert(mixingMaterialsUsed).values({ mixingRunId: mixingRun.id, chemicalId, lotId: row.lotId, quantityUsed: row.quantity, costPerUnit: row.unitPrice, totalCost: row.totalCost, useType: "extra" });
-        await tx.insert(inventoryAuditLog).values({ warehouseId: mixingRun.warehouseId, materialType: "chemical", materialId: chemicalId, lotId: row.lotId, type: "debit", amount: row.quantity, reason: `Mixing batch ${mixingRun.batchId} used more than formula`, performedById: userId, referenceId: mixingRun.id });
+        await tx.insert(inventoryAuditLog).values({ warehouseId: mixingRun.warehouseId, materialType: "chemical", materialId: chemicalId, lotId: row.lotId, type: "debit", amount: row.quantity, reason: `Mixing batch ${mixingRun.batchId} used more than taken at start`, performedById: userId, referenceId: mixingRun.id });
       }
     } else if (change.kind === "leftover") {
       const picks = use?.picks ?? [];

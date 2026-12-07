@@ -14,10 +14,7 @@ import { requireManufacturingRunManageMiddleware } from "@/lib/middlewares";
 import { eq, and } from "drizzle-orm";
 import { z } from "zod";
 import Big from "big.js";
-import {
-  loadMixingStockRequirements,
-  mixingStockShortageMessage,
-} from "@/lib/production/mixing-stock.server";
+import { loadMixingStockRequirements } from "@/lib/production/mixing-stock.server";
 import { materialLotPicksSchema } from "@/lib/inventory/material-lots";
 import {
   lockMaterialStock,
@@ -72,18 +69,20 @@ export const startMixingRunFn = createServerFn({ method: "POST" })
         );
       }
 
-      const { materials, shortages } = await loadMixingStockRequirements(
+      // The formula gives the chemicals; the operator may change each amount at start.
+      // Lot balances are checked per pick, so a formula-level shortage check is not needed here.
+      const { materials } = await loadMixingStockRequirements(
         tx,
         formula.id,
         factoryFloor.id,
       );
-      if (shortages.length)
-        throw new Error(mixingStockShortageMessage(shortages));
 
       const refs = materials.map((item) => ({
         materialType: "chemical" as const,
         materialId: item.chemicalId,
       }));
+      if (new Set(data.lotPicks.map((row) => row.materialId)).size !== data.lotPicks.length)
+        throw new Error("Each chemical can be picked only once");
       await lockMaterialStock(tx, [factoryFloor.id], refs);
       let totalChemicalCost = new Big(0);
       for (const item of materials) {
@@ -91,12 +90,18 @@ export const startMixingRunFn = createServerFn({ method: "POST" })
           (row) => row.materialId === item.chemicalId,
         );
         if (!chosen) throw new Error(`Pick lots for ${item.name}`);
+        const used = chosen.picks.reduce(
+          (total, pick) => total.plus(pick.quantity),
+          new Big(0),
+        );
+        if (used.lte(0))
+          throw new Error(`${item.name}: amount must be more than zero`);
         const picked = await takeLotPicks(tx, {
           warehouseId: factoryFloor.id,
           ref: { materialType: "chemical", materialId: item.chemicalId },
           name: item.name,
           unit: item.unit,
-          required: item.quantity,
+          required: used.toFixed(3),
           picks: chosen.picks,
           sourceType: "mixing",
           sourceId: mixingRun.id,
