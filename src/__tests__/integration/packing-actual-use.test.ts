@@ -24,7 +24,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("packing with actual use", () =>
     await expect(recordBatchPackingCore(tx, { ...f.input, lines, lotPicks: [{ materialId: f.primary.id, picks: [{ lotId: shopperLot.id, quantity: "1" }] }, carton] }, f.actor))
       .rejects.toThrow("add the film roll you put on the machine");
     await expect(recordBatchPackingCore(tx, { ...f.input, lines, lotPicks: [film([{ weightKg: "0.5", finished: true, packs: 900 }, { weightKg: "2", finished: false }], "0.68"), carton] }, f.actor))
-      .rejects.toThrow("900 packs need 0.900 kg but the roll is 0.500 kg");
+      .rejects.toThrow("900 packs need 0.900 kg, roll is 0.500 kg");
 
     // Roll 1: 1 kg, finished after 900 packs = 0.9 kg, so 0.1 kg loss. Roll 2: 2 kg, the last 180 packs = 0.18 kg.
     const result = await recordBatchPackingCore(tx, { ...f.input, lines, lotPicks: [film([{ weightKg: "1", finished: true, packs: 900 }, { weightKg: "2", finished: false }], "1.18"), carton] }, f.actor);

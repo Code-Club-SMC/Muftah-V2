@@ -40,7 +40,7 @@ describe("film rolls", () => {
     expect(at([{ weightKg: "30", finished: false }, { weightKg: "20", finished: false }])).toThrow("Film roll 1: finish this roll before adding the next one");
     expect(at([{ weightKg: "30", finished: true }, { weightKg: "20", finished: false }])).toThrow("Film roll 1: enter the packs made from this roll");
     expect(at([{ weightKg: "30", finished: true, packs: 1200 }, { weightKg: "20", finished: false }])).toThrow("Film: packs from finished rolls are more than the 1,000 packs packed");
-    expect(at([{ weightKg: "4", finished: false }])).toThrow("Film roll 1: 1,000 packs need 5.000 kg but the roll is 4.000 kg. Check the roll weight or the pack counts.");
+    expect(at([{ weightKg: "4", finished: false }])).toThrow("Film roll 1: 1,000 packs need 5.000 kg, roll is 4.000 kg");
     expect(at([{ weightKg: "30", finished: false }], 1000, "0")).toThrow("Film: set the weight of one pack in material setup");
     expect(at([{ weightKg: "30", finished: false }], 1000, null)).toThrow("Film: set the weight of one pack in material setup");
   });

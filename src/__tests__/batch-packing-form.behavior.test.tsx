@@ -430,4 +430,22 @@ describe("batch packing operator form", () => {
     expect(within(recorded).getByText("Film roll 1: 30.000 kg · 5,800 packs · finished · loss 1.000 kg")).toBeTruthy();
     expect(within(recorded).getByText("Film roll 2: 20.000 kg · 200 packs · used 1.000 kg")).toBeTruthy();
   });
+
+  it("takes film rolls inside the pack format card, before and after the counts", async () => {
+    const film = {
+      ...context(),
+      materials: [
+        { id: "pouch", name: "Film", measuredInKg: true, weightPerPack: "5.000" as string | null },
+        { id: "carton", name: "Carton", measuredInKg: false, weightPerPack: null as string | null },
+      ],
+    };
+    mocks.context.mockResolvedValue(film);
+    mount();
+    await add("300");
+    const card = screen.getByRole("region", { name: "Packing format Rs.300" });
+    fireEvent.change(within(card).getByLabelText("Film roll 1 weight (kg)"), { target: { value: "1" } });
+    count("Rs.300: Loose packs", "100");
+    expect(within(card).getByText("Needs 0.500 kg")).toBeTruthy();
+    expect(within(card).getByText("From stock 0.500 kg · Loss 0.000 kg")).toBeTruthy();
+  });
 });

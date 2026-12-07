@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Big from "big.js";
 import {
   Card,
@@ -40,6 +40,7 @@ export function PackingFormatRow({
   onChange,
   onRemove,
   disabled,
+  children,
 }: {
   line: PackingDraftLine;
   format: PackingFormat;
@@ -48,6 +49,8 @@ export function PackingFormatRow({
   onChange: (line: PackingDraftLine) => void;
   onRemove: () => void;
   disabled: boolean;
+  // Film rolls for this format, shown first in the card.
+  children?: ReactNode;
 }) {
   const [mode, setMode] = useState("counts");
   const [weight, setWeight] = useState("");
@@ -177,6 +180,7 @@ export function PackingFormatRow({
         </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
+        {children}
         <ToggleGroup
           type="single"
           variant="outline"
