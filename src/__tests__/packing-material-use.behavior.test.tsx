@@ -54,6 +54,7 @@ describe("film rolls", () => {
     render(<Row measuredInKg needed="6000" name="Film" />);
     type("Film roll 1 weight (kg)", "30");
     fireEvent.click(screen.getByRole("button", { name: "Finish Film roll 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add roll after Film roll 1" }));
     type("Film roll 1 packs", "5800");
     type("Film roll 2 weight (kg)", "20");
     expect(screen.getByText("Film in packs 29.000 kg · Loss 1.000 kg")).toBeTruthy();
@@ -61,15 +62,24 @@ describe("film rolls", () => {
     expect(screen.getByText("From stock 31.000 kg · Loss 1.000 kg")).toBeTruthy();
   });
 
-  it("removing the empty next roll leaves the finished roll last, with the rest of the packs", () => {
+  it("finishing the last roll at the end gives it the rest of the packs and needs no extra roll", () => {
     render(<Row measuredInKg needed="5800" name="Film" />);
     type("Film roll 1 weight (kg)", "30");
     fireEvent.click(screen.getByRole("button", { name: "Finish Film roll 1" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove Film roll 2" }));
+    expect(screen.queryByLabelText("Film roll 2 weight (kg)")).toBeNull();
     expect(screen.getByText("5,800 packs (the rest)")).toBeTruthy();
     expect(screen.getByText("From stock 30.000 kg · Loss 1.000 kg")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Undo finish Film roll 1" }));
     expect(screen.getByText("From stock 29.000 kg · Loss 0.000 kg")).toBeTruthy();
+  });
+
+  it("an added roll can be removed again", () => {
+    render(<Row measuredInKg needed="5800" name="Film" />);
+    type("Film roll 1 weight (kg)", "30");
+    fireEvent.click(screen.getByRole("button", { name: "Finish Film roll 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add roll after Film roll 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove Film roll 2" }));
+    expect(screen.getByText("From stock 30.000 kg · Loss 1.000 kg")).toBeTruthy();
   });
 
   it("shows the error when a roll is too light for its packs", () => {
