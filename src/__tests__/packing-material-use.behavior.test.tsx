@@ -2,6 +2,8 @@ import { useState } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { MaterialUseRow, materialUseErrors, stockOutFor, type MaterialUseDraft } from "@/components/packaging/material-use-row";
+import { FilmRollsEditor } from "@/components/packaging/film-rolls-editor";
+import type { FilmRollDraft } from "@/components/packaging/packing-draft";
 
 function Row(props: { measuredInKg: boolean; needed: string; name: string; grams?: string }) {
   const [value, setValue] = useState<MaterialUseDraft | undefined>();
@@ -23,7 +25,7 @@ describe("counted packaging taken", () => {
   it("allows fewer than needed and says stock takes the needed count", () => {
     render(<Row measuredInKg={false} needed="1000" name="Bottle" />);
     type("Bottle taken (pcs)", "990");
-    expect(screen.getByText("Fewer taken than needed. Stock will take the 1,000 pcs the packs used.")).toBeTruthy();
+    expect(screen.getByText("Fewer than needed. Stock takes 1,000 pcs.")).toBeTruthy();
     expect(screen.queryByLabelText("Reason for extra Bottle")).toBeNull();
   });
 
@@ -36,45 +38,49 @@ describe("counted packaging taken", () => {
   });
 });
 
+function Rolls({ packs }: { packs: number }) {
+  const [rolls, setRolls] = useState<FilmRollDraft[]>([]);
+  return <FilmRollsEditor name="Film" rolls={rolls} totalPacks={packs} gramsPerPack="5" disabled={false} onChange={setRolls} />;
+}
+
 describe("film rolls", () => {
-  it("shows the total weight of the packs", () => {
-    render(<Row measuredInKg needed="1000" name="Film" />);
-    expect(screen.getByText("1,000 packs × 5 g = 5.000 kg")).toBeTruthy();
+  it("shows the film the packs need", () => {
+    render(<Rolls packs={1000} />);
+    expect(screen.getByText("Needs 5.000 kg")).toBeTruthy();
   });
 
-  it("one roll not finished: film used, the rest left on the roll, no loss", () => {
-    render(<Row measuredInKg needed="1000" name="Film" />);
+  it("one roll not finished: the rest of the packs, what is left, no loss", () => {
+    render(<Rolls packs={1000} />);
     type("Film roll 1 weight (kg)", "30");
-    expect(screen.getByText("1,000 packs (the rest)")).toBeTruthy();
-    expect(screen.getByText("Film used 5.000 kg · 25.000 kg left on the roll, not loss")).toBeTruthy();
+    expect(screen.getByText("1,000 packs")).toBeTruthy();
+    expect(screen.getByText("Left 25.000 kg")).toBeTruthy();
     expect(screen.getByText("From stock 5.000 kg · Loss 0.000 kg")).toBeTruthy();
   });
 
   it("finish a roll, add the next, and the finished roll's leftover is loss", () => {
-    render(<Row measuredInKg needed="6000" name="Film" />);
+    render(<Rolls packs={6000} />);
     type("Film roll 1 weight (kg)", "30");
     fireEvent.click(screen.getByRole("button", { name: "Finish Film roll 1" }));
     fireEvent.click(screen.getByRole("button", { name: "Add roll after Film roll 1" }));
     type("Film roll 1 packs", "5800");
     type("Film roll 2 weight (kg)", "20");
-    expect(screen.getByText("Film in packs 29.000 kg · Loss 1.000 kg")).toBeTruthy();
-    expect(screen.getByText("200 packs (the rest)")).toBeTruthy();
+    expect(screen.getByText("Loss 1.000 kg")).toBeTruthy();
+    expect(screen.getByText("200 packs")).toBeTruthy();
     expect(screen.getByText("From stock 31.000 kg · Loss 1.000 kg")).toBeTruthy();
   });
 
   it("finishing the last roll at the end gives it the rest of the packs and needs no extra roll", () => {
-    render(<Row measuredInKg needed="5800" name="Film" />);
+    render(<Rolls packs={5800} />);
     type("Film roll 1 weight (kg)", "30");
     fireEvent.click(screen.getByRole("button", { name: "Finish Film roll 1" }));
     expect(screen.queryByLabelText("Film roll 2 weight (kg)")).toBeNull();
-    expect(screen.getByText("5,800 packs (the rest)")).toBeTruthy();
     expect(screen.getByText("From stock 30.000 kg · Loss 1.000 kg")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Undo finish Film roll 1" }));
     expect(screen.getByText("From stock 29.000 kg · Loss 0.000 kg")).toBeTruthy();
   });
 
   it("an added roll can be removed again", () => {
-    render(<Row measuredInKg needed="5800" name="Film" />);
+    render(<Rolls packs={5800} />);
     type("Film roll 1 weight (kg)", "30");
     fireEvent.click(screen.getByRole("button", { name: "Finish Film roll 1" }));
     fireEvent.click(screen.getByRole("button", { name: "Add roll after Film roll 1" }));
@@ -83,14 +89,13 @@ describe("film rolls", () => {
   });
 
   it("shows the error when a roll is too light for its packs", () => {
-    render(<Row measuredInKg needed="1000" name="Film" />);
+    render(<Rolls packs={1000} />);
     type("Film roll 1 weight (kg)", "4");
-    expect(screen.getByText("Film roll 1: 1,000 packs need 5.000 kg but the roll is 4.000 kg. Check the roll weight or the pack counts.")).toBeTruthy();
+    expect(screen.getByText("Film roll 1: 1,000 packs need 5.000 kg, roll is 4.000 kg")).toBeTruthy();
   });
 
-  it("is not shown for counted packaging", () => {
-    render(<Row measuredInKg={false} needed="500" name="Cap" />);
-    expect(screen.queryByText("Total weight of the packs")).toBeNull();
-    expect(screen.queryByLabelText("Cap roll 1 weight (kg)")).toBeNull();
+  it("the materials row has no roll inputs, for film or counted packaging", () => {
+    render(<Row measuredInKg needed="500" name="Film" />);
+    expect(screen.queryByLabelText("Film roll 1 weight (kg)")).toBeNull();
   });
 });

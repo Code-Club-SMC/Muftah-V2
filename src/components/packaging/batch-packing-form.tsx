@@ -39,7 +39,8 @@ import { useMaterialLots } from "@/hooks/stock/use-material-lots";
 import type { LotPick } from "@/lib/inventory/material-lots";
 import { packagingUnit } from "@/lib/inventory/material-units";
 import { POWDER_LOSS_REASONS, checkReason, type PACKING_REASONS } from "@/lib/production/material-use";
-import { MaterialUseRow, materialUseErrors, stockOutFor, type MaterialUseDraft } from "./material-use-row";
+import { MaterialUseRow, emptyMaterialUse, materialUseErrors, stockOutFor, type MaterialUseDraft } from "./material-use-row";
+import { FilmRollsEditor } from "./film-rolls-editor";
 import { PackingFormatRow } from "./packing-format-row";
 import { formatPKRPrecise } from "@/lib/currency-format";
 import {
@@ -284,6 +285,12 @@ export function BatchPackingEditor({
       lots: lots.data?.[materialId] ?? [],
     };
   });
+  // Film (packaging measured in KG) a format takes: its pack and any extra packaging.
+  const filmMaterialsFor = (recipeId: string) => {
+    const own = data.formatMaterials.find((item) => item.formatId === recipeId);
+    const ids = [own?.containerPackagingId, ...data.extras.filter((extra) => extra.recipeId === recipeId).map((extra) => extra.packagingMaterialId)];
+    return [...new Set(ids)].filter((id): id is string => !!id && !!data.materials.find((item) => item.id === id)?.measuredInKg);
+  };
   const setLotPicks = (materialId: string, picks: LotPick[]) =>
     setDraft((current) => current && { ...current, lotPicks: { ...current.lotPicks, [materialId]: picks } });
   // A new count or new rolls change what leaves stock, so the picker pre-fills again.
@@ -523,6 +530,10 @@ export function BatchPackingEditor({
           <div className="flex min-w-0 flex-col gap-4">
             {draft.lines.map((line, index) => {
               const format = formats.find((item) => item.id === line.recipeId);
+              // Each film material shows its rolls once, in the first format card that uses it.
+              const films = filmMaterialsFor(line.recipeId).filter(
+                (materialId) => draft.lines.find((other) => filmMaterialsFor(other.recipeId).includes(materialId)) === line,
+              );
               return format ? (
                 <PackingFormatRow
                   key={line.recipeId}
@@ -543,7 +554,23 @@ export function BatchPackingEditor({
                       lines: draft.lines.filter((_, at) => at !== index),
                     })
                   }
-                />
+                >
+                  {films.map((materialId) => {
+                    const material = data.materials.find((item) => item.id === materialId);
+                    const use = draft.materialUse[materialId];
+                    return (
+                      <FilmRollsEditor
+                        key={materialId}
+                        name={material?.name ?? "Film"}
+                        rolls={use?.rolls ?? []}
+                        totalPacks={needs.get(materialId)?.total.toNumber() ?? 0}
+                        gramsPerPack={material?.weightPerPack ?? null}
+                        disabled={editingDisabled || review}
+                        onChange={(rolls) => setMaterialUse(materialId, { ...(use ?? emptyMaterialUse()), rolls })}
+                      />
+                    );
+                  })}
+                </PackingFormatRow>
               ) : (
                 <Alert key={line.recipeId} variant="destructive">
                   <AlertTitle>Format no longer available</AlertTitle>
@@ -645,7 +672,7 @@ export function BatchPackingEditor({
                 <CardHeader>
                   <CardTitle>Materials used</CardTitle>
                   <CardDescription>
-                    Count what was taken for this packing, add each film roll, and pick the price lot it came from.
+                    Enter the count taken and pick the price lot.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-4">
@@ -670,7 +697,7 @@ export function BatchPackingEditor({
                         />
                         {item.used === "" ? (
                           <p className="text-sm text-muted-foreground">
-                            {item.measuredInKg ? "Enter the roll weights to pick lots" : "Enter the count taken to pick lots"}
+                            {item.measuredInKg ? "Add the roll weight above" : "Enter the count taken to pick lots"}
                           </p>
                         ) : (
                           <LotPicker

@@ -37,7 +37,7 @@ export function filmRollUse(input: { name: string; rolls: FilmRollInput[]; total
     packsLeft -= packs;
     const weight = new Big(roll.weightKg);
     const filmUsed = grams.times(packs).div(1000).round(3, Big.roundHalfUp);
-    if (filmUsed.gt(weight)) throw new Error(`${label}: ${count(packs)} packs need ${kg(filmUsed)} kg but the roll is ${kg(weight)} kg. Check the roll weight or the pack counts.`);
+    if (filmUsed.gt(weight)) throw new Error(`${label}: ${count(packs)} packs need ${kg(filmUsed)} kg, roll is ${kg(weight)} kg`);
     return {
       position: index + 1, weightKg: kg(weight), finished: roll.finished, packs, filmUsedKg: kg(filmUsed),
       lossKg: kg(roll.finished ? weight.minus(filmUsed) : new Big(0)),

@@ -3,7 +3,6 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { PACKING_REASONS, checkTakenPieces, piecesUse } from "@/lib/production/material-use";
 import { filmRollUse } from "@/lib/production/film-rolls";
-import { FilmRollsEditor } from "./film-rolls-editor";
 import { rollsInput, type FilmRollDraft } from "./packing-draft";
 
 export type MaterialUseDraft = { taken: string; reason: string; note: string; rolls: FilmRollDraft[] };
@@ -50,7 +49,6 @@ export function packsWeightKg(packs: string, gramsPerShopper: string | null) {
 
 export function MaterialUseRow({ name, unit, measuredInKg, needed, gramsPerShopper, value, onChange, disabled }: RowInput & { unit: string; onChange: (value: MaterialUseDraft) => void; disabled: boolean }) {
   const current = value ?? emptyMaterialUse();
-  const packsKg = measuredInKg ? packsWeightKg(needed, gramsPerShopper) : null;
   let pieces: ReturnType<typeof piecesUse> | null = null;
   if (!measuredInKg && current.taken.trim()) { try { pieces = piecesUse(needed, current.taken); } catch { pieces = null; } }
   const lost = !!pieces && new Big(pieces.loss).gt(0);
@@ -58,29 +56,19 @@ export function MaterialUseRow({ name, unit, measuredInKg, needed, gramsPerShopp
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="min-w-40 font-medium">{measuredInKg ? `${name} (KG)` : name}</span>
-        <span className="text-sm text-muted-foreground">{`Needed ${count(Number(needed))}${measuredInKg ? " packs" : ""}`}</span>
+        <span className="min-w-40 font-medium">{name}</span>
         {!measuredInKg && (
           <>
+            <span className="text-sm text-muted-foreground">{`Needed ${count(Number(needed))}`}</span>
             <Input aria-label={`${name} taken (${unit})`} data-needed={new Big(needed).toString()} inputMode="decimal" className="w-32" disabled={disabled}
               placeholder="Count taken" value={current.taken} onChange={(event) => onChange({ ...current, taken: event.target.value })} />
             <span className="text-sm">{unit}</span>
           </>
         )}
       </div>
-      {packsKg && (
-        <div className="rounded-md border bg-muted/40 px-3 py-2">
-          <p className="text-xs text-muted-foreground">Total weight of the packs</p>
-          <p className="text-lg font-semibold tabular-nums">{`${count(Number(needed))} packs × ${new Big(gramsPerShopper!).toString()} g = ${packsKg} kg`}</p>
-        </div>
-      )}
-      {measuredInKg && (
-        <FilmRollsEditor name={name} rolls={current.rolls} totalPacks={Number(needed)} gramsPerPack={gramsPerShopper} disabled={disabled}
-          onChange={(rolls) => onChange({ ...current, rolls })} />
-      )}
       {lost && <p className="text-sm text-muted-foreground">{`Loss ${count(Number(pieces!.loss))} ${unit}`}</p>}
       {pieces && new Big(pieces.short).gt(0) && (
-        <p className="text-sm text-amber-600">{`Fewer taken than needed. Stock will take the ${count(Number(needed))} ${unit} the packs used.`}</p>
+        <p className="text-sm text-amber-600">{`Fewer than needed. Stock takes ${count(Number(needed))} ${unit}.`}</p>
       )}
       {lost && (
         <div className="flex flex-wrap gap-3">
