@@ -11,7 +11,11 @@ import {
   Wallet,
   Activity,
   CalendarDays,
+  FlaskConical,
+  ChevronRight,
 } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { format } from "date-fns";
 import { useState } from "react";
 import { motion, Variants } from "framer-motion";
 import { Button } from "../ui/button";
@@ -93,8 +97,14 @@ export const SupplierContainer = () => {
     );
   }
 
+  const query = searchQuery.trim().toLowerCase();
+
   const filteredSuppliers = safeSuppliers.filter((supplier) => {
+    const matchesMaterial =
+      query.length > 0 &&
+      supplier.materials.some((m) => m.name.toLowerCase().includes(query));
     const matchesSearch =
+      matchesMaterial ||
       (supplier.supplierName || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
       (supplier.supplierShopName || "")
         .toLowerCase()
@@ -121,6 +131,24 @@ export const SupplierContainer = () => {
 
     return true;
   });
+
+  // One row per (material, supplier) pair whose material name matches the search.
+  const materialMatches =
+    query.length > 0
+      ? filteredSuppliers
+          .flatMap((supplier) =>
+            supplier.materials
+              .filter((m) => m.name.toLowerCase().includes(query))
+              .map((m) => ({ material: m, supplier })),
+          )
+          .sort(
+            (a, b) =>
+              a.material.name.localeCompare(b.material.name) ||
+              (a.supplier.supplierName || "").localeCompare(
+                b.supplier.supplierName || "",
+              ),
+          )
+      : [];
 
   // KPI Calculations
   const totalOutstanding = filteredSuppliers.reduce(
@@ -153,7 +181,7 @@ export const SupplierContainer = () => {
           <div className="relative w-full max-w-sm">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
             <Input
-              placeholder="Search by name, shop, or phone..."
+              placeholder="Search by name, shop, phone, or raw material..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="pl-10 rounded-none shadow-none focus-visible:ring-1 focus-visible:ring-primary border-border"
@@ -212,6 +240,63 @@ export const SupplierContainer = () => {
           subtext="Last 30 days"
         />
       </motion.div>
+
+      {/* Raw material matches */}
+      {materialMatches.length > 0 && (
+        <motion.div
+          variants={itemVariants}
+          className="bg-card border border-border rounded-none shadow-none"
+        >
+          <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
+            <FlaskConical className="size-4 text-muted-foreground" />
+            <h3 className="text-sm font-semibold">Raw materials</h3>
+            <span className="text-xs text-muted-foreground">
+              {materialMatches.length}{" "}
+              {materialMatches.length === 1 ? "match" : "matches"}
+            </span>
+          </div>
+          <ul className="divide-y divide-border">
+            {materialMatches.map(({ material, supplier }) => (
+              <li key={`${material.type}:${material.id}:${supplier.id}`}>
+                <Link
+                  to="/suppliers/$supplierId"
+                  params={{ supplierId: supplier.id }}
+                  className="flex items-center gap-4 px-4 py-3 hover:bg-muted/50 transition-colors"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium text-foreground truncate">
+                      {material.name}
+                      <span className="ml-2 text-xs font-normal text-muted-foreground">
+                        {material.type === "chemical" ? "Chemical" : "Packaging"}
+                      </span>
+                    </p>
+                    <p className="text-sm text-muted-foreground truncate">
+                      Supplier:{" "}
+                      <span className="text-primary">
+                        {supplier.supplierName}
+                      </span>
+                      {supplier.supplierShopName
+                        ? ` · ${supplier.supplierShopName}`
+                        : ""}
+                    </p>
+                  </div>
+                  <div className="hidden sm:block text-right text-xs text-muted-foreground">
+                    <p>
+                      {material.purchaseCount}{" "}
+                      {material.purchaseCount === 1 ? "purchase" : "purchases"}
+                    </p>
+                    <p>
+                      Last bought{" "}
+                      {format(new Date(material.lastPurchaseDate), "dd MMM yyyy")}
+                    </p>
+                  </div>
+                  <ChevronRight className="size-4 text-muted-foreground" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </motion.div>
+      )}
 
       {/* Suppliers Table */}
       <motion.div

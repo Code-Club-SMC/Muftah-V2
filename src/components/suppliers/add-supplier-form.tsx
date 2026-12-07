@@ -72,6 +72,7 @@ export const AddSupplierForm = ({ onSuccess }: Props) => {
 				totalPayments: 0,
 				totalReturned: 0,
 				balance: 0,
+				materials: [],
 			} as SupplierListItem;
 
 			queryClient.setQueryData<SuppliersList>(["suppliers"], (current) => {

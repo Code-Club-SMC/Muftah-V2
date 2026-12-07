@@ -8,7 +8,12 @@ export const getSuppliersFn = createServerFn()
     const suppliersData = await db.query.suppliers.findMany({
       orderBy: (suppliers, { desc }) => [desc(suppliers.createdAt)],
       with: {
-        purchases: true,
+        purchases: {
+          with: {
+            chemical: { columns: { id: true, name: true } },
+            packagingMaterial: { columns: { id: true, name: true } },
+          },
+        },
         payments: true,
       },
     });
@@ -30,12 +35,49 @@ export const getSuppliersFn = createServerFn()
       // What we owe: purchases less payments less debit notes.
       const balance = totalPurchases - totalPayments - totalReturned;
 
+      // Raw materials this supplier has supplied, so the list can be searched by material.
+      const materialMap = new Map<
+        string,
+        {
+          id: string;
+          name: string;
+          type: "chemical" | "packaging";
+          purchaseCount: number;
+          lastPurchaseDate: Date;
+        }
+      >();
+      for (const p of active) {
+        const material = p.chemical ?? p.packagingMaterial;
+        if (!material) continue;
+        const type = p.chemical ? "chemical" : "packaging";
+        const key = `${type}:${material.id}`;
+        const existing = materialMap.get(key);
+        if (existing) {
+          existing.purchaseCount += 1;
+          if (p.purchaseDate > existing.lastPurchaseDate) {
+            existing.lastPurchaseDate = p.purchaseDate;
+          }
+        } else {
+          materialMap.set(key, {
+            id: material.id,
+            name: material.name,
+            type,
+            purchaseCount: 1,
+            lastPurchaseDate: p.purchaseDate,
+          });
+        }
+      }
+      const materials = [...materialMap.values()].sort((a, b) =>
+        a.name.localeCompare(b.name),
+      );
+
       return {
         ...supplier,
         totalPurchases,
         totalPayments,
         totalReturned,
         balance,
+        materials,
       };
     });
   });
