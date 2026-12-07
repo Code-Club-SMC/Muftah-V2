@@ -4,7 +4,7 @@ import Big from "big.js";
 import {
   ADJUSTMENT_REASONS, MIXING_REASONS, PACKING_REASONS, POWDER_LOSS_REASONS,
   adjustmentReasonsFor, checkAdjustmentReason, checkReason, checkTakenPieces, groupFormulaUse, piecesUse,
-  mixingUseChange, reasonCodes, reasonLabel, shopperNumbers,
+  mixingUseChange, reasonCodes, reasonLabel,
 } from "./material-use";
 import { packagingUnit } from "@/lib/inventory/material-units";
 
@@ -82,23 +82,6 @@ describe("packing use", () => {
     expect(piecesUse("1000", "1010")).toEqual({ fromStock: "1010.000", loss: "10.000", short: "0.000" });
     expect(piecesUse("1000", "990")).toEqual({ fromStock: "1000.000", loss: "0.000", short: "10.000" });
     expect(piecesUse("41", "41")).toEqual({ fromStock: "41.000", loss: "0.000", short: "0.000" });
-  });
-
-  it("works out shoppers from KG", () => {
-    expect(shopperNumbers({ kgUsed: "1.20", gramsPerShopper: "1.0", actualPacks: 1080 }))
-      .toEqual({ expected: 1200, actual: 1080, loss: 120, lossPercent: "10.0", moreThanExpected: false });
-    expect(shopperNumbers({ kgUsed: "1.00", gramsPerShopper: "1.0", actualPacks: 1010 }))
-      .toEqual({ expected: 1000, actual: 1010, loss: -10, lossPercent: "-1.0", moreThanExpected: true });
-    expect(shopperNumbers({ kgUsed: "1", gramsPerShopper: "1.5", actualPacks: 600 }).expected).toBe(666);
-    expect(() => shopperNumbers({ kgUsed: "1", gramsPerShopper: "0", actualPacks: 1 })).toThrow("Set the weight of one shopper in material setup");
-    expect(() => shopperNumbers({ kgUsed: "0", gramsPerShopper: "1", actualPacks: 1 })).toThrow("Enter the KG of shopper used");
-  });
-
-  it("loss is always expected minus actual", () => {
-    fc.assert(fc.property(fc.integer({ min: 1, max: 100_000 }), fc.integer({ min: 100, max: 50_000 }), fc.integer({ min: 0, max: 200_000 }), (kgGrams, mg, actual) => {
-      const result = shopperNumbers({ kgUsed: new Big(kgGrams).div(1000).toFixed(3), gramsPerShopper: new Big(mg).div(1000).toFixed(3), actualPacks: actual });
-      return result.loss === result.expected - actual && result.moreThanExpected === result.loss < 0;
-    }));
   });
 
   it("names the unit", () => {

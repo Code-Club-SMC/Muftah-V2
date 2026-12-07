@@ -39,7 +39,7 @@ import { useMaterialLots } from "@/hooks/stock/use-material-lots";
 import type { LotPick } from "@/lib/inventory/material-lots";
 import { packagingUnit } from "@/lib/inventory/material-units";
 import { POWDER_LOSS_REASONS, checkReason, type PACKING_REASONS } from "@/lib/production/material-use";
-import { MaterialUseRow, materialUseErrors, usedFor, type MaterialUseDraft } from "./material-use-row";
+import { MaterialUseRow, materialUseErrors, stockOutFor, type MaterialUseDraft } from "./material-use-row";
 import { PackingFormatRow } from "./packing-format-row";
 import { formatPKRPrecise } from "@/lib/currency-format";
 import {
@@ -47,6 +47,7 @@ import {
   newPackingDraft,
   packingDraftSchema,
   packingLineInput,
+  rollsInput,
   type PackingDraft,
 } from "./packing-draft";
 
@@ -278,23 +279,24 @@ export function BatchPackingEditor({
       unit: packagingUnit(material),
       required,
       use,
-      used: usedFor({ measuredInKg, needed: required, value: use }),
+      used: stockOutFor({ name: material?.name ?? "Packaging material", measuredInKg, needed: required, gramsPerShopper: material?.weightPerPack ?? null, value: use }),
       picks: draft.lotPicks[materialId] ?? [],
       lots: lots.data?.[materialId] ?? [],
     };
   });
   const setLotPicks = (materialId: string, picks: LotPick[]) =>
     setDraft((current) => current && { ...current, lotPicks: { ...current.lotPicks, [materialId]: picks } });
-  // A new Used amount means new lots, so the picker pre-fills again for the new total.
+  // A new count or new rolls change what leaves stock, so the picker pre-fills again.
   const setMaterialUse = (materialId: string, value: MaterialUseDraft) =>
     setDraft((current) => {
       if (!current) return current;
-      const usedChanged = current.materialUse[materialId]?.used !== value.used;
+      const old = current.materialUse[materialId];
+      const changed = old?.taken !== value.taken || JSON.stringify(old?.rolls ?? []) !== JSON.stringify(value.rolls);
       const { [materialId]: _old, ...otherPicks } = current.lotPicks;
       return {
         ...current,
         materialUse: { ...current.materialUse, [materialId]: value },
-        lotPicks: usedChanged ? otherPicks : current.lotPicks,
+        lotPicks: changed ? otherPicks : current.lotPicks,
       };
     });
   const lotsValid =
@@ -331,7 +333,9 @@ export function BatchPackingEditor({
       lotPicks: needed.map((item) => ({
         materialId: item.materialId,
         picks: item.picks.filter((pick) => pick.quantity !== ""),
-        used: item.used,
+        ...(item.measuredInKg
+          ? { rolls: rollsInput(item.use?.rolls ?? []) }
+          : { taken: item.use?.taken.trim() ?? "" }),
         ...(item.use?.reason
           ? { reason: item.use.reason as (typeof PACKING_REASONS)[number]["code"] }
           : {}),
@@ -641,7 +645,7 @@ export function BatchPackingEditor({
                 <CardHeader>
                   <CardTitle>Materials used</CardTitle>
                   <CardDescription>
-                    Enter what was really used and pick the price lot it came from.
+                    Count what was taken for this packing, add each film roll, and pick the price lot it came from.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-4">
@@ -665,7 +669,9 @@ export function BatchPackingEditor({
                           onChange={(value) => setMaterialUse(item.materialId, value)}
                         />
                         {item.used === "" ? (
-                          <p className="text-sm text-muted-foreground">Enter the KG used to pick lots</p>
+                          <p className="text-sm text-muted-foreground">
+                            {item.measuredInKg ? "Enter the roll weights to pick lots" : "Enter the count taken to pick lots"}
+                          </p>
                         ) : (
                           <LotPicker
                             oldestFirst

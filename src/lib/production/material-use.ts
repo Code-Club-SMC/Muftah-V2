@@ -33,8 +33,6 @@ export const ADJUSTMENT_REASONS = [
   { code: "other", label: "Other" },
 ] as const;
 
-export const SHOPPER_OVER_WARNING = "More packs than this weight should give. Check the shopper weight in material setup.";
-
 export function reasonCodes<T extends readonly Reason[]>(list: T) {
   return list.map((reason) => reason.code) as unknown as [T[number]["code"], ...T[number]["code"][]];
 }
@@ -93,18 +91,6 @@ export function piecesUse(needed: string, taken: string) {
     loss: (got.gt(need) ? got.minus(need) : zero).toFixed(3),
     short: (need.gt(got) ? need.minus(got) : zero).toFixed(3),
   };
-}
-
-export function shopperNumbers(input: { kgUsed: string; gramsPerShopper: string; actualPacks: number }) {
-  const grams = new Big(input.gramsPerShopper || 0);
-  if (grams.lte(0)) throw new Error("Set the weight of one shopper in material setup");
-  let kg: Big;
-  try { kg = new Big(lotQuantity(input.kgUsed, "KG used")); } catch { throw new Error("Enter the KG of shopper used"); }
-  if (kg.lte(0)) throw new Error("Enter the KG of shopper used");
-  const expected = kg.times(1000).div(grams).round(0, Big.roundDown).toNumber();
-  const loss = expected - input.actualPacks;
-  const lossPercent = expected > 0 ? new Big(loss).times(100).div(expected).round(1, Big.roundHalfUp).toFixed(1) : "0.0";
-  return { expected, actual: input.actualPacks, loss, lossPercent, moreThanExpected: loss < 0 };
 }
 
 // What one batch took at start, per chemical, in the order it took it.

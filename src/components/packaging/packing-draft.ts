@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { lotPickSchema, materialLotPicksSchema } from "@/lib/inventory/material-lots";
 import { PACKING_REASONS, POWDER_LOSS_REASONS, reasonCodes } from "@/lib/production/material-use";
+import { filmRollInputSchema, type FilmRollInput } from "@/lib/production/film-rolls";
 
 const lineSchema = z.object({
   recipeId: z.string(),
@@ -10,6 +11,19 @@ const lineSchema = z.object({
   actualBulk: z.string(),
   varianceReason: z.string(),
 });
+
+const filmRollDraftSchema = z.object({ weightKg: z.string(), finished: z.boolean(), packs: z.string() });
+export type FilmRollDraft = z.infer<typeof filmRollDraftSchema>;
+export const emptyFilmRoll = (): FilmRollDraft => ({ weightKg: "", finished: false, packs: "" });
+
+// Typed rolls as the server reads them. Packs are kept only when they are a whole number.
+export function rollsInput(rolls: FilmRollDraft[]): FilmRollInput[] {
+  return rolls.map((roll) => ({
+    weightKg: roll.weightKg.trim(),
+    finished: roll.finished,
+    ...(/^\d+$/.test(roll.packs.trim()) && Number.isSafeInteger(Number(roll.packs)) ? { packs: Number(roll.packs) } : {}),
+  }));
+}
 
 export const packingSubmissionSchema = z.object({
   mixingRunId: z.string(),
@@ -31,7 +45,8 @@ export const packingSubmissionSchema = z.object({
   lotPicks: z
     .array(
       materialLotPicksSchema.extend({
-        used: z.string().optional(),
+        taken: z.string().optional(),
+        rolls: z.array(filmRollInputSchema).optional(),
         reason: z.enum(reasonCodes(PACKING_REASONS)).optional(),
         note: z.string().optional(),
       }),
@@ -47,8 +62,14 @@ export const packingDraftSchema = z.object({
   lossBulk: z.string(),
   lossReason: z.string(),
   lossNote: z.string().default(""),
+  // Older drafts saved "used". It is dropped, and the operator types the count again.
   materialUse: z
-    .record(z.string(), z.object({ used: z.string(), reason: z.string(), note: z.string() }))
+    .record(z.string(), z.object({
+      taken: z.string().default(""),
+      reason: z.string().default(""),
+      note: z.string().default(""),
+      rolls: z.array(filmRollDraftSchema).default([]),
+    }))
     .default({}),
   // Drafts saved before lots existed have no picks.
   lotPicks: z.record(z.string(), z.array(lotPickSchema)).default({}),

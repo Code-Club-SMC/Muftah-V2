@@ -116,6 +116,12 @@ async function add(id: string) {
 function count(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
+// Counted packaging has no pre-fill: type the count taken, equal to what is needed.
+function takeAsNeeded() {
+  for (const input of screen.queryAllByLabelText(/ taken \(pcs\)$/)) {
+    fireEvent.change(input, { target: { value: input.getAttribute("data-needed") } });
+  }
+}
 const storageKey = "titan:batch-packing:v1:operator-1:batch-1";
 
 describe("batch packing operator form", () => {
@@ -182,6 +188,7 @@ describe("batch packing operator form", () => {
     count("Rs.150: Full cartons", "10");
     await add("300");
     count("Rs.300: Loose packs", "100");
+    takeAsNeeded();
     expect(
       screen.getByText("All available bulk is accounted for."),
     ).toBeTruthy();
@@ -209,6 +216,7 @@ describe("batch packing operator form", () => {
     mount();
     await add("100");
     count("Rs.100: Full cartons", "2");
+    takeAsNeeded();
     expect(screen.getByText("Carton: 2 pcs needed")).toBeTruthy();
     const review = screen.getByRole("button", { name: "Review packing" }) as HTMLButtonElement;
     const older = () => screen.getByLabelText("Lot 1 Oct, 1 pcs here") as HTMLInputElement;
@@ -230,8 +238,8 @@ describe("batch packing operator form", () => {
     await screen.findByText("Packing saved");
     expect(mocks.record.mock.calls[0][0].data.lotPicks).toEqual(
       expect.arrayContaining([
-        { materialId: "pouch", picks: [{ lotId: "pouch-a", quantity: "80.000" }], used: "80" },
-        { materialId: "carton", picks: expect.arrayContaining([{ lotId: "carton-a", quantity: "1" }, { lotId: "carton-b", quantity: "1" }]), used: "2" },
+        { materialId: "pouch", picks: [{ lotId: "pouch-a", quantity: "80.000" }], taken: "80" },
+        { materialId: "carton", picks: expect.arrayContaining([{ lotId: "carton-a", quantity: "1" }, { lotId: "carton-b", quantity: "1" }]), taken: "2" },
       ]),
     );
   });
@@ -306,6 +314,7 @@ describe("batch packing operator form", () => {
     mount();
     await add("300");
     count("Rs.300: Loose packs", "100");
+    takeAsNeeded();
     fireEvent.click(screen.getByRole("button", { name: "Review packing" }));
     fireEvent.click(
       screen.getByRole("button", { name: "Confirm & add to finished goods" }),
@@ -327,6 +336,7 @@ describe("batch packing operator form", () => {
     mount();
     await add("300");
     count("Rs.300: Loose packs", "100");
+    takeAsNeeded();
     fireEvent.click(screen.getByRole("button", { name: "Review packing" }));
     fireEvent.click(
       screen.getByRole("button", { name: "Confirm & add to finished goods" }),
@@ -360,6 +370,7 @@ describe("batch packing operator form", () => {
     client.setQueryData(["inventory"], { old: true });
     client.setQueryData(["cartons"], { old: true });
     await add("300"); count("Rs.300: Loose packs", "100");
+    takeAsNeeded();
     fireEvent.click(screen.getByRole("button", { name: "Review packing" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm & add to finished goods" }));
     await screen.findByText("Connection interrupted");
@@ -380,5 +391,24 @@ describe("batch packing operator form", () => {
     await screen.findByText("Viewing packing records");
     expect(screen.queryByRole("button", { name: "Review packing" })).toBeNull();
     expect(screen.queryByLabelText("Pack format")).toBeNull();
+  });
+
+  it("blocks review until the count taken is typed, and sends it", async () => {
+    mount();
+    await add("300");
+    count("Rs.300: Loose packs", "100");
+    const review = screen.getByRole("button", { name: "Review packing" }) as HTMLButtonElement;
+    expect(review.disabled).toBe(true);
+    expect(screen.getByText("Enter the count taken to pick lots")).toBeTruthy();
+    count("Pouch taken (pcs)", "103");
+    expect(screen.getByText("Loss 3 pcs")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Reason for extra Pouch"), { target: { value: "torn" } });
+    expect(review.disabled).toBe(false);
+    fireEvent.click(review);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm & add to finished goods" }));
+    await screen.findByText("Packing saved");
+    expect(mocks.record.mock.calls[0][0].data.lotPicks).toEqual([
+      { materialId: "pouch", picks: [{ lotId: "pouch-a", quantity: "103.000" }], taken: "103", reason: "torn" },
+    ]);
   });
 });
