@@ -393,16 +393,20 @@ describe("batch packing operator form", () => {
     expect(screen.queryByLabelText("Pack format")).toBeNull();
   });
 
-  it("blocks review until the count taken is typed, and sends it", async () => {
+  it("shows the count taken box in the format card as soon as the format is chosen", async () => {
     mount();
     await add("300");
+    const card = screen.getByRole("region", { name: "Packing format Rs.300" });
+    expect(within(card).getByLabelText("Pouch taken (pcs)")).toBeTruthy();
+    expect(within(card).getByText("Needed 0")).toBeTruthy();
+    expect(screen.queryByText("Materials used")).toBeNull();
+    fireEvent.change(within(card).getByLabelText("Pouch taken (pcs)"), { target: { value: "103" } });
     count("Rs.300: Loose packs", "100");
+    expect(within(card).getByText("Needed 100")).toBeTruthy();
+    expect(within(card).getByText("Loss 3 pcs")).toBeTruthy();
     const review = screen.getByRole("button", { name: "Review packing" }) as HTMLButtonElement;
     expect(review.disabled).toBe(true);
-    expect(screen.getByText("Enter the count taken to pick lots")).toBeTruthy();
-    count("Pouch taken (pcs)", "103");
-    expect(screen.getByText("Loss 3 pcs")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText("Reason for extra Pouch"), { target: { value: "torn" } });
+    fireEvent.change(within(card).getByLabelText("Reason for extra Pouch"), { target: { value: "torn" } });
     expect(review.disabled).toBe(false);
     fireEvent.click(review);
     fireEvent.click(screen.getByRole("button", { name: "Confirm & add to finished goods" }));
@@ -410,6 +414,32 @@ describe("batch packing operator form", () => {
     expect(mocks.record.mock.calls[0][0].data.lotPicks).toEqual([
       { materialId: "pouch", picks: [{ lotId: "pouch-a", quantity: "103.000" }], taken: "103", reason: "torn" },
     ]);
+  });
+
+  it("shows a shared carton once, in the first card, with the total need", async () => {
+    mount();
+    await add("100");
+    await add("200");
+    count("Rs.100: Full cartons", "2");
+    count("Rs.200: Full cartons", "3");
+    const first = screen.getByRole("region", { name: "Packing format Rs.100" });
+    const second = screen.getByRole("region", { name: "Packing format Rs.200" });
+    expect(within(first).getByLabelText("Carton taken (pcs)")).toBeTruthy();
+    expect(within(second).queryByLabelText("Carton taken (pcs)")).toBeNull();
+    expect(within(first).getByText("Needed 5")).toBeTruthy();
+  });
+
+  it("says a carton is not used when only loose packs are counted, and does not send it", async () => {
+    mount();
+    await add("100");
+    count("Rs.100: Loose packs", "40");
+    const card = screen.getByRole("region", { name: "Packing format Rs.100" });
+    expect(within(card).getByText("Not used by these counts")).toBeTruthy();
+    takeAsNeeded();
+    fireEvent.click(screen.getByRole("button", { name: "Review packing" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm & add to finished goods" }));
+    await screen.findByText("Packing saved");
+    expect(mocks.record.mock.calls[0][0].data.lotPicks.map((pick: { materialId: string }) => pick.materialId)).toEqual(["pouch"]);
   });
 
   it("shows each saved film roll with its loss", async () => {

@@ -34,13 +34,13 @@ import {
 } from "@/hooks/manufacturing/packaging/use-batch-packing";
 import { getBatchPackingRequestFn } from "@/server-functions/manufacturing/packaging/get-batch-packing-context-fn";
 import { calculatePackingLine, packingMaterialNeeds } from "@/lib/production/batch-packing";
-import { LotPicker, lotPicksValid } from "@/components/inventory/lot-picker";
+import { lotPicksValid } from "@/components/inventory/lot-picker";
 import { useMaterialLots } from "@/hooks/stock/use-material-lots";
 import type { LotPick } from "@/lib/inventory/material-lots";
 import { packagingUnit } from "@/lib/inventory/material-units";
 import { POWDER_LOSS_REASONS, checkReason, type PACKING_REASONS } from "@/lib/production/material-use";
-import { MaterialUseRow, emptyMaterialUse, materialUseErrors, stockOutFor, type MaterialUseDraft } from "./material-use-row";
-import { FilmRollsEditor } from "./film-rolls-editor";
+import { materialUseErrors, stockOutFor, type MaterialUseDraft } from "./material-use-row";
+import { FormatMaterials, type FormatMaterialItem } from "./format-materials";
 import { PackingFormatRow } from "./packing-format-row";
 import { formatPKRPrecise } from "@/lib/currency-format";
 import {
@@ -285,11 +285,29 @@ export function BatchPackingEditor({
       lots: lots.data?.[materialId] ?? [],
     };
   });
-  // Film (packaging measured in KG) a format takes: its pack and any extra packaging.
-  const filmMaterialsFor = (recipeId: string) => {
+  // Every packaging material a format takes: its pack, its carton when it uses cartons, and extras.
+  const materialsFor = (recipeId: string) => {
     const own = data.formatMaterials.find((item) => item.formatId === recipeId);
-    const ids = [own?.containerPackagingId, ...data.extras.filter((extra) => extra.recipeId === recipeId).map((extra) => extra.packagingMaterialId)];
-    return [...new Set(ids)].filter((id): id is string => !!id && !!data.materials.find((item) => item.id === id)?.measuredInKg);
+    const format = formats.find((item) => item.id === recipeId);
+    const ids = [
+      own?.containerPackagingId,
+      format?.usesCartons ? own?.cartonPackagingId : null,
+      ...data.extras.filter((extra) => extra.recipeId === recipeId).map((extra) => extra.packagingMaterialId),
+    ];
+    return [...new Set(ids)].filter((id): id is string => !!id && !!data.materials.find((item) => item.id === id));
+  };
+  const materialItem = (materialId: string, counted: boolean): FormatMaterialItem => {
+    const material = data.materials.find((item) => item.id === materialId);
+    const measuredInKg = !!material?.measuredInKg;
+    const name = material?.name ?? "Packaging material";
+    const neededAmount = needs.get(materialId)?.total.toString() ?? "0";
+    const use = draft.materialUse[materialId];
+    return {
+      materialId, name, unit: packagingUnit(material), measuredInKg, gramsPerShopper: material?.weightPerPack ?? null,
+      needed: neededAmount, inUse: needs.has(materialId), counted, use,
+      stockOut: stockOutFor({ name, measuredInKg, needed: neededAmount, gramsPerShopper: material?.weightPerPack ?? null, value: use }),
+      picks: draft.lotPicks[materialId] ?? [], lots: lots.data?.[materialId] ?? [],
+    };
   };
   const setLotPicks = (materialId: string, picks: LotPick[]) =>
     setDraft((current) => current && { ...current, lotPicks: { ...current.lotPicks, [materialId]: picks } });
@@ -530,10 +548,11 @@ export function BatchPackingEditor({
           <div className="flex min-w-0 flex-col gap-4">
             {draft.lines.map((line, index) => {
               const format = formats.find((item) => item.id === line.recipeId);
-              // Each film material shows its rolls once, in the first format card that uses it.
-              const films = filmMaterialsFor(line.recipeId).filter(
-                (materialId) => draft.lines.find((other) => filmMaterialsFor(other.recipeId).includes(materialId)) === line,
+              // Each material shows once, in the first format card that uses it.
+              const own = materialsFor(line.recipeId).filter(
+                (materialId) => draft.lines.find((other) => materialsFor(other.recipeId).includes(materialId)) === line,
               );
+              const counted = calculated.some((row) => row.line === line && !!row.result);
               return format ? (
                 <PackingFormatRow
                   key={line.recipeId}
@@ -555,21 +574,16 @@ export function BatchPackingEditor({
                     })
                   }
                 >
-                  {films.map((materialId) => {
-                    const material = data.materials.find((item) => item.id === materialId);
-                    const use = draft.materialUse[materialId];
-                    return (
-                      <FilmRollsEditor
-                        key={materialId}
-                        name={material?.name ?? "Film"}
-                        rolls={use?.rolls ?? []}
-                        totalPacks={needs.get(materialId)?.total.toNumber() ?? 0}
-                        gramsPerPack={material?.weightPerPack ?? null}
-                        disabled={editingDisabled || review}
-                        onChange={(rolls) => setMaterialUse(materialId, { ...(use ?? emptyMaterialUse()), rolls })}
-                      />
-                    );
-                  })}
+                  {!draft.submitted && own.length > 0 && (
+                    <FormatMaterials
+                      items={own.map((materialId) => materialItem(materialId, counted))}
+                      disabled={editingDisabled || review}
+                      lotsLoading={needs.size > 0 && !lots.data}
+                      lotsError={materialsError || lots.error?.message || ""}
+                      onUse={setMaterialUse}
+                      onPicks={setLotPicks}
+                    />
+                  )}
                 </PackingFormatRow>
               ) : (
                 <Alert key={line.recipeId} variant="destructive">
@@ -667,54 +681,8 @@ export function BatchPackingEditor({
                   </CardContent>
                 </Card>
               )}
-            {!review && !draft.submitted && (materialsError || needed.length > 0) && (
-              <Card>
-                <CardHeader>
-                  <CardTitle>Materials used</CardTitle>
-                  <CardDescription>
-                    Enter the count taken and pick the price lot.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-4">
-                  {materialsError ? (
-                    <p className="text-sm text-destructive">{materialsError}</p>
-                  ) : lots.error ? (
-                    <p className="text-sm text-destructive">{lots.error.message}</p>
-                  ) : !lots.data ? (
-                    <Skeleton className="h-24 w-full" />
-                  ) : (
-                    needed.map((item) => (
-                      <div key={item.materialId} className="flex flex-col gap-3 rounded-lg border p-3">
-                        <MaterialUseRow
-                          name={item.name}
-                          unit={item.unit}
-                          measuredInKg={item.measuredInKg}
-                          needed={item.required}
-                          gramsPerShopper={item.gramsPerShopper}
-                          value={item.use}
-                          disabled={editingDisabled}
-                          onChange={(value) => setMaterialUse(item.materialId, value)}
-                        />
-                        {item.used === "" ? (
-                          <p className="text-sm text-muted-foreground">
-                            {item.measuredInKg ? "Add the roll weight above" : "Enter the count taken to pick lots"}
-                          </p>
-                        ) : (
-                          <LotPicker
-                            oldestFirst
-                            name={item.name}
-                            unit={item.unit}
-                            required={item.used}
-                            lots={item.lots}
-                            value={item.picks}
-                            onChange={(picks) => setLotPicks(item.materialId, picks)}
-                          />
-                        )}
-                      </div>
-                    ))
-                  )}
-                </CardContent>
-              </Card>
+            {!review && !draft.submitted && materialsError && (
+              <p className="text-sm text-destructive">{materialsError}</p>
             )}
             <details className="rounded-xl border p-5">
               <summary className="cursor-pointer py-1 text-sm font-medium focus-visible:outline-2">
