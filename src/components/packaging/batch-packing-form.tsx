@@ -41,6 +41,7 @@ import { packagingUnit } from "@/lib/inventory/material-units";
 import { POWDER_LOSS_REASONS, checkReason, type PACKING_REASONS } from "@/lib/production/material-use";
 import { materialUseErrors, stockOutFor, type MaterialUseDraft } from "./material-use-row";
 import { FormatMaterials, type FormatMaterialItem } from "./format-materials";
+import { BatchProducedEditor } from "./batch-produced-editor";
 import { PackingFormatRow } from "./packing-format-row";
 import { formatPKRPrecise } from "@/lib/currency-format";
 import {
@@ -130,6 +131,7 @@ export function BatchPackingEditor({
   const [storageError, setStorageError] = useState("");
   const [checking, setChecking] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [editingProduced, setEditingProduced] = useState(false);
   const reviewRef = useRef<HTMLDivElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const mutation = useRecordBatchPacking();
@@ -454,10 +456,21 @@ export function BatchPackingEditor({
       </header>
 
       <dl className="grid grid-cols-2 gap-4 rounded-xl border bg-muted/30 p-5 sm:grid-cols-3">
-        <div>
+        <div className="col-span-2 sm:col-span-1">
           <dt className="text-sm text-muted-foreground">Batch produced</dt>
-          <dd className="mt-1 text-xl font-semibold tabular-nums">
-            {amount(batch.producedBulk)}
+          <dd className="mt-1 flex flex-col gap-2">
+            <span className="text-xl font-semibold tabular-nums">{amount(batch.producedBulk)}</span>
+            {data.producedChanges[0] && (
+              <span className="text-xs text-muted-foreground">
+                {`Changed from ${amount(data.producedChanges[0].previous)} to ${amount(data.producedChanges[0].next)} by ${data.producedChanges[0].by}: ${data.producedChanges[0].reason}`}
+              </span>
+            )}
+            {batch.canRecord && !editingProduced && (
+              <Button type="button" variant="link" size="sm" className="h-auto self-start p-0" disabled={locked} onClick={() => setEditingProduced(true)}>
+                Change batch produced
+              </Button>
+            )}
+            {batch.canRecord && editingProduced && <BatchProducedEditor batch={batch} onDone={() => setEditingProduced(false)} />}
           </dd>
         </div>
         <div>

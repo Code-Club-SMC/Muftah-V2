@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   record: vi.fn(),
   request: vi.fn(),
   lots: vi.fn(),
+  edit: vi.fn(),
 }));
 vi.mock("@/hooks/stock/use-material-lots", () => ({
   useMaterialLots: (_warehouseId: string, _type: string, ids: string[]) => ({
@@ -32,6 +33,7 @@ vi.mock(
   "@/server-functions/manufacturing/packaging/record-batch-packing-fn",
   () => ({ recordBatchPackingFn: mocks.record }),
 );
+vi.mock("@/server-functions/manufacturing/mixing/edit-batch-produced-fn", () => ({ editBatchProducedFn: mocks.edit }));
 vi.mock("@/hooks/use-viewer-access", () => ({
   useViewerAccess: () => ({
     data: { user: { id: "operator-1" } },
@@ -65,7 +67,11 @@ function context() {
       producedBulk: "500.000",
       availableBulk: "500.000",
       canRecord: true,
+      targetBulk: "500.000",
+      packedBulk: "0.000",
+      hasShortfallReason: false,
     },
+    producedChanges: [],
     formats: [
       format("100", "Rs.100", "250", 40),
       format("200", "Rs.200", "500", 20),
@@ -136,6 +142,7 @@ describe("batch packing operator form", () => {
     });
     mocks.request.mockResolvedValue({ status: "not_found" });
     mocks.lots.mockReturnValue(oneLotEach());
+    mocks.edit.mockResolvedValue({ success: true, mixingRunId: "batch-1", produced: "505.000" });
   });
   afterEach(cleanup);
 
@@ -477,5 +484,41 @@ describe("batch packing operator form", () => {
     count("Rs.300: Loose packs", "100");
     expect(within(card).getByText("Needs 0.500 kg")).toBeTruthy();
     expect(within(card).getByText("From stock 0.500 kg · Loss 0.000 kg")).toBeTruthy();
+  });
+
+  it("changes batch produced above target with a reason", async () => {
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Change batch produced" }));
+    count("New batch produced (kg)", "505");
+    const save = screen.getByRole("button", { name: "Save batch produced" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    count("Why is it changing?", "Re-weighed the hopper");
+    expect(screen.queryByLabelText("Reason for below target")).toBeNull();
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => expect(mocks.edit).toHaveBeenCalledWith({ data: { mixingRunId: "batch-1", produced: "505", reason: "Re-weighed the hopper" } }));
+  });
+
+  it("asks a below-target reason and blocks less than already packed", async () => {
+    mocks.context.mockResolvedValue({ ...context(), batch: { ...context().batch, packedBulk: "200.000", availableBulk: "300.000" } });
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Change batch produced" }));
+    count("New batch produced (kg)", "150");
+    expect(screen.getByText("200 kg is already packed. Enter 200 kg or more.")).toBeTruthy();
+    count("New batch produced (kg)", "460");
+    expect(screen.getByLabelText("Reason for below target")).toBeTruthy();
+  });
+
+  it("shows the last change under batch produced", async () => {
+    mocks.context.mockResolvedValue({ ...context(), producedChanges: [{ previous: "460.000", next: "505.000", reason: "Re-weighed", by: "Ali", at: "2026-12-08T06:00:00Z" }] });
+    mount();
+    expect(await screen.findByText("Changed from 460 kg to 505 kg by Ali: Re-weighed")).toBeTruthy();
+  });
+
+  it("does not offer the change to a read-only viewer", async () => {
+    mocks.context.mockResolvedValue({ ...context(), batch: { ...context().batch, canRecord: false } });
+    mount();
+    await screen.findByText("Viewing packing records");
+    expect(screen.queryByRole("button", { name: "Change batch produced" })).toBeNull();
   });
 });

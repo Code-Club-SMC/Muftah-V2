@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getBatchPackingContextFn } from "@/server-functions/manufacturing/packaging/get-batch-packing-context-fn";
+import { editBatchProducedFn } from "@/server-functions/manufacturing/mixing/edit-batch-produced-fn";
 import { recordBatchPackingFn } from "@/server-functions/manufacturing/packaging/record-batch-packing-fn";
 import { invalidateStockQueries } from "@/lib/inventory/invalidate-stock";
 
@@ -41,6 +42,15 @@ export function useRecordBatchPacking() {
   const refresh = useRefreshBatchPacking();
   return useMutation({
     mutationFn: recordBatchPackingFn,
+    retry: false,
+    onSuccess: (result) => refresh(result.mixingRunId),
+  });
+}
+
+export function useEditBatchProduced() {
+  const refresh = useRefreshBatchPacking();
+  return useMutation({
+    mutationFn: (input: Parameters<typeof editBatchProducedFn>[0]) => editBatchProducedFn(input),
     retry: false,
     onSuccess: (result) => refresh(result.mixingRunId),
   });
