@@ -67,9 +67,9 @@ export function MixingRunDetailsContainer({ runId }: { runId: string }) {
             open={startOpen}
             onOpenChange={setStartOpen}
             pending={startRun.isPending}
-            onStart={(lotPicks) =>
+            onStart={(lotPicks, targetBulkQuantity) =>
               startRun.mutate(
-                { data: { mixingRunId: runId, lotPicks } },
+                { data: { mixingRunId: runId, lotPicks, targetBulkQuantity } },
                 { onSuccess: () => setStartOpen(false) },
               )
             }
