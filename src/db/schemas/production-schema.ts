@@ -195,6 +195,17 @@ export const mixingProgressLogs = pgTable(
   }),
 );
 
+// Each change to a completed batch's produced amount. The first value stays traceable.
+export const mixingOutputCorrections = pgTable("mixing_output_corrections", {
+  id: text("id").primaryKey().$defaultFn(() => createId()),
+  mixingRunId: text("mixing_run_id").notNull().references(() => mixingRuns.id),
+  previousQuantity: decimal("previous_quantity", { precision: 12, scale: 3 }).notNull(),
+  newQuantity: decimal("new_quantity", { precision: 12, scale: 3 }).notNull(),
+  reason: text("reason").notNull(),
+  actorId: text("actor_id").notNull().references(() => user.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, t => ({ runIdx: index("mixing_output_corrections_run_idx").on(t.mixingRunId, t.createdAt) }));
+
 // ---------------------------------------------------------------------------
 // MIXING MATERIALS USED — Chemical consumption audit for mixing runs
 // ---------------------------------------------------------------------------

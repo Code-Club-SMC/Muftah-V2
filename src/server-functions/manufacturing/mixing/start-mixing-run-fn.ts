@@ -15,7 +15,7 @@ import { eq, and } from "drizzle-orm";
 import { z } from "zod";
 import Big from "big.js";
 import { loadMixingStockRequirements } from "@/lib/production/mixing-stock.server";
-import { materialLotPicksSchema } from "@/lib/inventory/material-lots";
+import { lotQuantity, materialLotPicksSchema } from "@/lib/inventory/material-lots";
 import {
   lockMaterialStock,
   takeLotPicks,
@@ -24,7 +24,16 @@ import {
 const startMixingRunSchema = z.object({
   mixingRunId: z.string().min(1, "Mixing batch ID is required"),
   lotPicks: z.array(materialLotPicksSchema).max(100),
+  // The batch size the operator is making. Left out, the scheduled target stays.
+  targetBulkQuantity: z.string().trim().optional(),
 });
+
+function startTarget(value: string | undefined, scheduled: string) {
+  if (value === undefined) return new Big(scheduled).toFixed(3);
+  const target = new Big(lotQuantity(value, "Batch size"));
+  if (target.lte(0)) throw new Error("Batch size must be more than zero");
+  return target.toFixed(3);
+}
 
 export const startMixingRunFn = createServerFn({ method: "POST" })
   .middleware([requireManufacturingRunManageMiddleware])
@@ -44,6 +53,8 @@ export const startMixingRunFn = createServerFn({ method: "POST" })
       if (mixingRun.status !== "scheduled") {
         throw new Error("Mixing batch must be in scheduled status to start");
       }
+
+      const target = startTarget(data.targetBulkQuantity, mixingRun.targetBulkQuantity);
 
       const [formula] = await tx
         .select()
@@ -143,6 +154,7 @@ export const startMixingRunFn = createServerFn({ method: "POST" })
         .set({
           status: "in_progress",
           actualStartDate: new Date(),
+          targetBulkQuantity: target,
           totalChemicalCost: totalChemicalCost.toFixed(2),
         })
         .where(eq(mixingRuns.id, mixingRun.id));
@@ -154,7 +166,9 @@ export const startMixingRunFn = createServerFn({ method: "POST" })
         entityLabel: mixingRun.batchId,
         actorId: context.authContext.session.user.id,
         actorName: context.authContext.session.user.name,
-        description: `Started mixing batch ${mixingRun.batchId} for mixing formula ${formula.name}`,
+        description: new Big(target).eq(mixingRun.targetBulkQuantity)
+          ? `Started mixing batch ${mixingRun.batchId} for mixing formula ${formula.name}`
+          : `Started mixing batch ${mixingRun.batchId} for mixing formula ${formula.name} at ${new Big(target).toString()} ${mixingRun.bulkUnit} (scheduled ${new Big(mixingRun.targetBulkQuantity).toString()} ${mixingRun.bulkUnit})`,
       });
 
       return {
@@ -163,6 +177,7 @@ export const startMixingRunFn = createServerFn({ method: "POST" })
           ...mixingRun,
           status: "in_progress" as const,
           actualStartDate: new Date(),
+          targetBulkQuantity: target,
         },
       };
     });

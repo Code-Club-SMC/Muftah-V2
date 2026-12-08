@@ -1,8 +1,10 @@
 import { createServerFn } from "@tanstack/react-start";
+import Big from "big.js";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { batchPackingReceipts, formulas, mixingRuns, packagingAllocations, packingFilmRolls } from "@/db/schemas/production-schema";
+import { batchPackingReceipts, formulas, mixingOutputCorrections, mixingRuns, packagingAllocations, packingFilmRolls } from "@/db/schemas/production-schema";
+import { user } from "@/db/schemas/auth-schema";
 import { packagingMaterials, recipePackaging, recipes } from "@/db/schemas/inventory-schema";
 import { requireAuthMiddleware } from "@/lib/middlewares";
 import { authorizePacking, packingAvailability } from "./batch-packing-core.server";
@@ -35,12 +37,21 @@ export const getBatchPackingContextFn = createServerFn()
       .orderBy(asc(packagingMaterials.name), asc(packingFilmRolls.position)) : [];
     const extras = formats.length ? await tx.select().from(recipePackaging).where(inArray(recipePackaging.recipeId, formats.map(format => format.id))) : [];
     const materials = await tx.select({ id: packagingMaterials.id, name: packagingMaterials.name, measuredInKg: packagingMaterials.measuredInKg, weightPerPack: packagingMaterials.weightPerPack }).from(packagingMaterials);
+    const available = await packingAvailability(tx, run);
+    const changes = await tx.select({ previous: mixingOutputCorrections.previousQuantity, next: mixingOutputCorrections.newQuantity, reason: mixingOutputCorrections.reason, by: user.name, at: mixingOutputCorrections.createdAt })
+      .from(mixingOutputCorrections).innerJoin(user, eq(user.id, mixingOutputCorrections.actorId))
+      .where(eq(mixingOutputCorrections.mixingRunId, run.id)).orderBy(desc(mixingOutputCorrections.createdAt)).limit(5);
     return {
       warehouseId: run.warehouseId,
       formatMaterials: formats.map(format => ({ formatId: format.id, containerPackagingId: format.containerPackagingId, cartonPackagingId: format.cartonPackagingId })),
       extras: extras.map(row => ({ recipeId: row.recipeId, packagingMaterialId: row.packagingMaterialId, quantityPerContainer: row.quantityPerContainer, usageBasis: row.usageBasis })),
       materials,
-      batch: { id: run.id, batchId: run.batchId, formulaName: formula.name, bulkUnit: run.bulkUnit, producedBulk: run.actualBulkProduced ?? "0.000", availableBulk: (await packingAvailability(tx, run)).toFixed(3), canRecord },
+      batch: { id: run.id, batchId: run.batchId, formulaName: formula.name, bulkUnit: run.bulkUnit, producedBulk: run.actualBulkProduced ?? "0.000", availableBulk: available.toFixed(3), canRecord,
+        targetBulk: run.targetBulkQuantity,
+        packedBulk: new Big(run.actualBulkProduced ?? 0).minus(available).toFixed(3),
+        hasShortfallReason: !!run.shortfallReasonCode,
+      },
+      producedChanges: changes,
       formats: formats.map(format => ({ id: format.id, name: format.name, fillAmount: format.fillAmount ?? "0", fillUnit: format.fillUnit ?? "", containersPerCarton: format.containersPerCarton ?? 0, usesCartons: !!format.cartonPackagingId && (format.containersPerCarton ?? 0) > 0 })),
       receipts: receipts.map(receipt => {
         const receiptAllocations = allocations.filter(allocation => allocation.packingReceiptId === receipt.id);

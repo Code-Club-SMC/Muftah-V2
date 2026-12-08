@@ -26,7 +26,7 @@ vi.mock(
   "@/server-functions/manufacturing/packaging/batch-packing-core.server",
   () => ({
     authorizePacking: vi.fn(),
-    packingAvailability: async () => ({ toFixed: () => "10.000" }),
+    packingAvailability: async () => new (await import("big.js")).default("10"),
   }),
 );
 
@@ -105,6 +105,7 @@ describe("production cost visibility at the server boundary", () => {
             query.for = () => query;
             query.orderBy = () => query;
             query.innerJoin = () => query;
+            query.limit = () => query;
             return query;
           },
         }),
