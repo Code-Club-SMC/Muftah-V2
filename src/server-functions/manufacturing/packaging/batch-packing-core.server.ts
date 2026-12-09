@@ -1,15 +1,17 @@
 import Big from "big.js";
+import { createId } from "@paralleldrive/cuid2";
 import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import type { db } from "@/db";
-import { batchPackingReceipts, formulas, mixingRuns, packagingAllocations, packagingMaterialsUsed, packingMaterialUse, packingFilmRolls, outsidePackMovements } from "@/db/schemas/production-schema";
+import { batchPackingReceipts, formulas, mixingRuns, packagingAllocations, packagingMaterialsUsed, packingMaterialUse, packingFilmRolls, filmRolls, outsidePackMovements } from "@/db/schemas/production-schema";
 import { finishedGoodsStock, inventoryAuditLog, packagingMaterials, recipePackaging, recipes, warehouses, wacHistory } from "@/db/schemas/inventory-schema";
 import { cartons, adjustmentLog } from "@/db/schemas/manufacturing-schema";
 import { calculatePackingLine, packingBulk, packingMaterialNeeds } from "@/lib/production/batch-packing";
-import { materialLotPicksSchema } from "@/lib/inventory/material-lots";
-import { lockMaterialStock, takeLotPicks } from "@/lib/inventory/material-lots.server";
+import { lotPickSchema, materialLotPicksSchema } from "@/lib/inventory/material-lots";
+import { listLotBalances, lockMaterialStock, takeLotPicks } from "@/lib/inventory/material-lots.server";
 import { packagingUnit } from "@/lib/inventory/material-units";
 import { PACKING_REASONS, POWDER_LOSS_REASONS, checkReason, checkTakenPieces, piecesUse, reasonCodes } from "@/lib/production/material-use";
 import { MAX_FILM_ROLLS, filmRollInputSchema, filmRollUse } from "@/lib/production/film-rolls";
+import { rollLotPicks } from "@/lib/production/film-roll-lot";
 import { lockFinishedGoods } from "@/lib/production/finished-goods-lock.server";
 import { leftoverFor, leftoverTotals, type LeftoverTotals } from "@/lib/production/leftover-moves.server";
 import { hasPermission } from "@/lib/rbac";
@@ -17,8 +19,10 @@ import { z } from "zod";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 // Counted packaging: taken is the count the operator took. It is always required.
-// Film in KG: the rolls put on the machine, each weighed by hand.
+// Film in KG: the rolls, roll 1 being the open roll on the machine when there is one. Film sends no picks:
+// a new roll leaves stock whole, oldest stock first.
 export const packingMaterialUseSchema = materialLotPicksSchema.extend({
+  picks: z.array(lotPickSchema).max(50),
   taken: z.string().trim().regex(/^(?:\d+(?:\.\d{1,3})?)?$/, "Use a number with up to 3 decimals").optional(),
   rolls: z.array(filmRollInputSchema).max(MAX_FILM_ROLLS).optional(),
   reason: z.enum(reasonCodes(PACKING_REASONS)).optional(),
@@ -123,6 +127,8 @@ export async function recordBatchPackingCore(tx: Tx, input: BatchPackingInput, a
   const usageByFormat = new Map<string, { materialId: string; lotId: string; unitPrice: string; quantity: string; totalCost: string }[]>();
   const useRows: Omit<typeof packingMaterialUse.$inferInsert, "receiptId">[] = [];
   const rollRows: Omit<typeof packingFilmRolls.$inferInsert, "receiptId">[] = [];
+  const newRolls: Omit<typeof filmRolls.$inferInsert, "openedReceiptId">[] = [];
+  const rollUpdates: { id: string; remainingKg: string; costCharged: string; finished: boolean }[] = [];
   for (const [materialId, need] of [...needs].sort(([a], [b]) => a.localeCompare(b))) {
     const material = materials.find(row => row.id === materialId);
     if (!material) throw new Error("Packaging material not found");
@@ -134,11 +140,45 @@ export async function recordBatchPackingCore(tx: Tx, input: BatchPackingInput, a
     let extra: Big;
     let taken: string | null = null;
     let film: ReturnType<typeof filmRollUse> | null = null;
+    // What this packing is charged, per lot, before it is shared between formats.
+    let picked: { lotId: string; quantity: string; unitPrice: string; totalCost: string }[];
+    let extraCost = new Big(0);
     if (material.measuredInKg) {
-      // Film: a finished roll comes out whole and its leftover is loss. An unfinished roll gives only what its packs used.
-      film = filmRollUse({ name: material.name, rolls: chosen.rolls ?? [], totalPacks: need.total.toNumber(), gramsPerPack: material.weightPerPack });
-      used = film.takenKg;
+      // The film's open roll on this floor, if any, must be continued as roll 1. Its kg left can't be typed.
+      const [open] = await tx.select().from(filmRolls)
+        .where(and(eq(filmRolls.warehouseId, run.warehouseId), eq(filmRolls.materialId, materialId), eq(filmRolls.status, "open"))).for("update");
+      const typedRolls = chosen.rolls ?? [];
+      const carriedId = typedRolls[0]?.carriedRollId;
+      if (open && !carriedId) throw new Error(`${material.name} has a roll on the machine with ${new Big(open.remainingKg).toString()} kg left. Continue it first.`);
+      if (carriedId && carriedId !== open?.id) throw new Error("The roll on the machine changed. Reload packing.");
+      const rolls = typedRolls.map((roll, index) => (index === 0 && open ? { ...roll, weightKg: open.remainingKg } : roll));
+      film = filmRollUse({ name: material.name, rolls, totalPacks: need.total.toNumber(), gramsPerPack: material.weightPerPack });
+      used = film.chargedKg;
       extra = new Big(film.lossKg);
+      picked = [];
+      for (const roll of film.rolls) {
+        let rollId: string, lotId: string, costPerKg: Big, costLeft: Big, charged = new Big(0);
+        if (roll.carried) {
+          rollId = open!.id; lotId = open!.lotId; costPerKg = new Big(open!.costPerKg);
+          charged = new Big(open!.costCharged); costLeft = new Big(open!.totalCost).minus(charged);
+        } else {
+          // A new roll leaves stock whole, oldest stock first: an old lot's last kg go before a newer lot.
+          const lots = rollLotPicks(await listLotBalances(tx, run.warehouseId, { materialType: "packaging", materialId }), roll.weightKg);
+          if (!lots) throw new Error(`${material.name}: not enough stock for a ${new Big(roll.weightKg).toString()} kg roll. Check stock.`);
+          const takenLots = await takeLotPicks(tx, { warehouseId: run.warehouseId, ref: { materialType: "packaging", materialId }, name: material.name, unit, required: roll.weightKg, picks: lots.map(lot => ({ lotId: lot.lotId, quantity: lot.take })), sourceType: "packing", sourceId: data.requestId, oldestFirst: true });
+          const rollCost = takenLots.reduce((sum, lot) => sum.plus(lot.totalCost), new Big(0));
+          rollId = createId(); lotId = takenLots[0].lotId; costLeft = rollCost;
+          costPerKg = rollCost.div(roll.weightKg);
+          newRolls.push({ id: rollId, warehouseId: run.warehouseId, materialId, lotId, weightKg: roll.weightKg, remainingKg: roll.weightKg, costPerKg: costPerKg.toFixed(4), totalCost: rollCost.toFixed(2), costCharged: "0", status: "open" });
+        }
+        // A finished roll charges all its remaining cost; otherwise the film used, never more than is left.
+        const usedCost = costPerKg.times(roll.filmUsedKg).round(2);
+        const charge = roll.finished || usedCost.gt(costLeft) ? costLeft : usedCost;
+        if (roll.finished && charge.gt(usedCost)) extraCost = extraCost.plus(charge.minus(usedCost));
+        if (new Big(roll.chargedKg).gt(0) || charge.gt(0)) picked.push({ lotId, quantity: roll.chargedKg, unitPrice: costPerKg.toFixed(4), totalCost: charge.toFixed(2) });
+        rollUpdates.push({ id: rollId, remainingKg: roll.leftKg, costCharged: charged.plus(charge).toFixed(2), finished: roll.finished });
+        rollRows.push({ materialId, filmRollId: rollId, position: roll.position, weightKg: roll.weightKg, packs: roll.packs, filmUsedKg: roll.filmUsedKg, finished: roll.finished, lossKg: roll.lossKg });
+      }
     } else {
       // Counted: above needed is loss. Below needed still takes the needed count, because the packs exist.
       const typed = chosen.taken ?? "";
@@ -148,16 +188,16 @@ export async function recordBatchPackingCore(tx: Tx, input: BatchPackingInput, a
       taken = new Big(typed).toFixed(3);
       used = pieces.fromStock;
       extra = new Big(pieces.loss);
+      picked = await takeLotPicks(tx, { warehouseId: run.warehouseId, ref: { materialType: "packaging", materialId }, name: material.name, unit, required: used, picks: chosen.picks, sourceType: "packing", sourceId: data.requestId, oldestFirst: true });
+      // Cost of the loss: extra pieces, as a share of what left stock.
+      const counted = picked.reduce((sum, lot) => sum.plus(lot.totalCost), new Big(0));
+      extraCost = extra.gt(0) ? counted.times(extra).div(used).round(2) : new Big(0);
     }
-    const picked = await takeLotPicks(tx, { warehouseId: run.warehouseId, ref: { materialType: "packaging", materialId }, name: material.name, unit, required: used, picks: chosen.picks, sourceType: "packing", sourceId: data.requestId, oldestFirst: true });
     const totalCost = picked.reduce((sum, lot) => sum.plus(lot.totalCost), new Big(0));
-    // Cost of the loss: lost film KG or extra pieces, as a share of what left stock.
-    const extraCost = extra.gt(0) ? totalCost.times(extra).div(used).round(2) : new Big(0);
     const lossReason = !film && extra.gt(0);
     useRows.push({ materialId, measuredInKg: material.measuredInKg, neededQuantity: needed, usedQuantity: used, takenQuantity: taken, extraQuantity: extra.toFixed(3), extraCost: extraCost.toFixed(2), totalCost: totalCost.toFixed(2),
       reason: lossReason ? chosen.reason! : null, note: lossReason ? chosen.note || null : null,
       shopperWeightGrams: film ? new Big(material.weightPerPack!).toFixed(3) : null, expectedShoppers: film?.shoppers.expected ?? null, actualShoppers: film?.shoppers.actual ?? null, lossShoppers: film?.shoppers.loss ?? null });
-    if (film) rollRows.push(...film.rolls.map(roll => ({ materialId, position: roll.position, weightKg: roll.weightKg, packs: roll.packs, filmUsedKg: roll.filmUsedKg, finished: roll.finished, lossKg: roll.lossKg })));
     for (const lot of picked) {
       let share = new Big(0);
       let assignedQuantity = new Big(0);
@@ -181,6 +221,16 @@ export async function recordBatchPackingCore(tx: Tx, input: BatchPackingInput, a
   const chemicalTotal = await chemicalShare(tx, run, consumed.plus(lossBulk));
   const [receipt] = await tx.insert(batchPackingReceipts).values({ mixingRunId: run.id, requestId: data.requestId, requestPayload: payload, actorId: actor.id, packedAt: data.packedAt, bulkConsumed: consumed.toFixed(3), lossBulk, lossReasonCode: data.lossReason ?? null, lossReason: data.lossNote?.trim() || null, totalPacks, costAudit: { chemicalCost: chemicalTotal.toFixed(2), lossCostPolicy: "Loss chemical cost is absorbed by this receipt's outputs, apportioned by actual bulk consumed" } }).returning();
   if (useRows.length) await tx.insert(packingMaterialUse).values(useRows.map(row => ({ ...row, receiptId: receipt.id })));
+  // The carried roll is updated first, so it is closed before a new roll opens (one open roll per film).
+  // New rolls are then saved with their kg left and cost charged; lines link to them.
+  const closing = (finished: boolean) => (finished ? { status: "finished", finishedReceiptId: receipt.id, finishedAt: new Date() } : {});
+  for (const update of rollUpdates.filter(update => !newRolls.some(roll => roll.id === update.id))) {
+    await tx.update(filmRolls).set({ remainingKg: update.remainingKg, costCharged: update.costCharged, ...closing(update.finished) }).where(eq(filmRolls.id, update.id));
+  }
+  if (newRolls.length) await tx.insert(filmRolls).values(newRolls.map(roll => {
+    const update = rollUpdates.find(row => row.id === roll.id)!;
+    return { ...roll, openedReceiptId: receipt.id, remainingKg: update.remainingKg, costCharged: update.costCharged, ...closing(update.finished) };
+  }));
   if (rollRows.length) await tx.insert(packingFilmRolls).values(rollRows.map(row => ({ ...row, receiptId: receipt.id })));
   let assignedChemical = new Big(0);
   let assignedBulk = new Big(0);
