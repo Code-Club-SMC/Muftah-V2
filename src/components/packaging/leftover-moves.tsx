@@ -26,8 +26,9 @@ export function LeftoverMoves({ batch, leftover, locked }: { batch: Batch; lefto
       {leftover.out.map((move) => (
         <div key={move.id} className="flex flex-wrap items-center gap-2 text-sm">
           <span className={move.undoneBy ? "text-muted-foreground line-through" : ""}>
-            {`Moved ${plain(move.quantity)} ${unit} to Batch ${move.toBatchId} by ${move.by}: ${move.reason}${move.undoneBy ? ` (undone by ${move.undoneBy})` : ""}`}
+            {`Moved ${plain(move.quantity)} ${unit} to Batch ${move.toBatchId} by ${move.by}: ${move.reason}`}
           </span>
+          {move.undoneBy && <span className="text-sm text-muted-foreground">{`Undone by ${move.undoneBy}`}</span>}
           {batch.canRecord && move.canUndo && (
             <Button type="button" variant="link" size="sm" className="h-auto p-0" aria-label={`Undo move to Batch ${move.toBatchId}`} disabled={locked || undo.isPending}
               onClick={() => undo.mutate({ data: { moveId: move.id } }, { onSuccess: () => toast.success("Move undone.") })}>

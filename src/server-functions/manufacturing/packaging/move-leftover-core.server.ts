@@ -1,8 +1,8 @@
 import Big from "big.js";
-import { eq, inArray } from "drizzle-orm";
+import { and, count, eq, gt, inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { db } from "@/db";
-import { batchLeftoverMoves, mixingRuns } from "@/db/schemas/production-schema";
+import { batchLeftoverMoves, batchPackingReceipts, mixingRuns, packagingAllocations } from "@/db/schemas/production-schema";
 import type { LogActivityParams } from "@/lib/activity-logger.server";
 import { authorizePacking, bulkUsed, chemicalShare, packingAvailability, type PackingActor } from "./batch-packing-core.server";
 
@@ -26,6 +26,17 @@ async function lockPair(tx: Tx, fromId: string, toId: string) {
   return { from, to };
 }
 
+// True while the receiving batch has packed nothing, made no packing job and moved nothing out since the move.
+// Its bulk used must also be unchanged, which catches anything saved in the same instant as the move.
+export async function receiverUntouched(tx: Tx, move: typeof batchLeftoverMoves.$inferSelect) {
+  const runId = move.toMixingRunId;
+  if (!(await bulkUsed(tx, runId)).eq(move.receiverUsedAtMove)) return false;
+  const [packed] = await tx.select({ n: count() }).from(batchPackingReceipts).where(and(eq(batchPackingReceipts.mixingRunId, runId), gt(batchPackingReceipts.recordedAt, move.createdAt)));
+  const [jobs] = await tx.select({ n: count() }).from(packagingAllocations).where(and(eq(packagingAllocations.mixingRunId, runId), gt(packagingAllocations.createdAt, move.createdAt)));
+  const [movedOn] = await tx.select({ n: count() }).from(batchLeftoverMoves).where(and(eq(batchLeftoverMoves.fromMixingRunId, runId), gt(batchLeftoverMoves.createdAt, move.createdAt)));
+  return packed.n + jobs.n + movedOn.n === 0;
+}
+
 const entry = (actor: Actor, run: typeof mixingRuns.$inferSelect, action: string, description: string): LogActivityParams => ({
   module: "manufacturing", action, entityType: "mixing_run", entityId: run.id, entityLabel: run.batchId,
   actorId: actor.id, actorName: actor.name, description,
@@ -45,7 +56,7 @@ export async function moveLeftoverCore(tx: Tx, input: z.infer<typeof moveLeftove
   if (to.status !== "in_progress" && to.status !== "completed") throw new Error("That batch is not mixing or complete.");
   if (to.warehouseId !== from.warehouseId) throw new Error("Pick a batch on the same factory floor.");
   const quantity = new Big(data.quantity);
-  if (quantity.lte(0)) throw new Error("Enter more than 0 kg.");
+  if (quantity.lte(0)) throw new Error(`Enter more than 0 ${from.bulkUnit}.`);
   const available = await packingAvailability(tx, from);
   if (quantity.gt(available)) throw new Error(`Only ${available.toString()} ${from.bulkUnit} is left to pack.`);
   const chemicalCost = await chemicalShare(tx, from, quantity);
@@ -72,7 +83,7 @@ export async function undoLeftoverMoveCore(tx: Tx, input: z.infer<typeof undoLef
   const [move] = await tx.select().from(batchLeftoverMoves).where(eq(batchLeftoverMoves.id, data.moveId)).for("update");
   authorizePacking(actor, from.operatorId);
   if (move.undoneAt) throw new Error("This move is already undone.");
-  if (!(await bulkUsed(tx, to.id)).eq(move.receiverUsedAtMove)) throw new Error(`Batch ${to.batchId} already packed after this move. Move the kg back instead.`);
+  if (!(await receiverUntouched(tx, move))) throw new Error(`Batch ${to.batchId} already packed or moved bulk after this move. Move it back instead.`);
   await tx.update(batchLeftoverMoves).set({ undoneAt: new Date(), undoneById: actor.id }).where(eq(batchLeftoverMoves.id, move.id));
   const kg = `${new Big(move.quantity).toString()} ${from.bulkUnit}`;
   const description = `${actor.name} undid moving ${kg} leftover from batch ${from.batchId} to batch ${to.batchId}. It was moved because: ${move.reason}`;

@@ -181,7 +181,8 @@ describe("batch packing operator form", () => {
     });
     mount();
     expect(await screen.findByText("Moved 2 kg to Batch A0124 by Ali: No 2 kg pack size")).toBeTruthy();
-    expect(screen.getByText("Moved 1.5 kg to Batch A0125 by Ali: Spare (undone by Sara)")).toBeTruthy();
+    expect(screen.getByText("Moved 1.5 kg to Batch A0125 by Ali: Spare")).toBeTruthy();
+    expect(screen.getByText("Undone by Sara")).toBeTruthy();
     expect(screen.getByText("Received 3 kg from Batch A0122 by Ali: No 3 kg pack")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Undo move to Batch A0125" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Undo move to Batch A0124" }));

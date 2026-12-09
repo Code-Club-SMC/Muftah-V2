@@ -8,6 +8,7 @@ import { user } from "@/db/schemas/auth-schema";
 import { packagingMaterials, recipePackaging, recipes } from "@/db/schemas/inventory-schema";
 import { requireAuthMiddleware } from "@/lib/middlewares";
 import { authorizePacking, bulkUsed, packingAvailability } from "./batch-packing-core.server";
+import { receiverUntouched } from "./move-leftover-core.server";
 import { hasPermission } from "@/lib/rbac";
 import { summarizePackingCosts } from "@/lib/production/cost-summary";
 
@@ -44,14 +45,14 @@ export const getBatchPackingContextFn = createServerFn()
     const toRun = alias(mixingRuns, "to_run");
     const fromRun = alias(mixingRuns, "from_run");
     const undoneBy = alias(user, "undone_by");
-    const outRows = await tx.select({ id: batchLeftoverMoves.id, toId: batchLeftoverMoves.toMixingRunId, toBatchId: toRun.batchId, quantity: batchLeftoverMoves.quantity, reason: batchLeftoverMoves.reason, by: user.name, undoneBy: undoneBy.name, undoneAt: batchLeftoverMoves.undoneAt, receiverUsedAtMove: batchLeftoverMoves.receiverUsedAtMove })
+    const outRows = await tx.select({ move: batchLeftoverMoves, toBatchId: toRun.batchId, by: user.name, undoneBy: undoneBy.name })
       .from(batchLeftoverMoves).innerJoin(toRun, eq(toRun.id, batchLeftoverMoves.toMixingRunId)).innerJoin(user, eq(user.id, batchLeftoverMoves.actorId)).leftJoin(undoneBy, eq(undoneBy.id, batchLeftoverMoves.undoneById))
       .where(eq(batchLeftoverMoves.fromMixingRunId, run.id)).orderBy(desc(batchLeftoverMoves.createdAt));
     const leftoverOut = [];
     for (const row of outRows) {
       // Same rule as undo: the receiver has packed and moved nothing since the move.
-      const canUndo = canRecord && !row.undoneAt && (await bulkUsed(tx, row.toId)).eq(row.receiverUsedAtMove);
-      leftoverOut.push({ id: row.id, toBatchId: row.toBatchId, quantity: row.quantity, reason: row.reason, by: row.by, undoneBy: row.undoneBy, canUndo });
+      const canUndo = canRecord && !row.move.undoneAt && await receiverUntouched(tx, row.move);
+      leftoverOut.push({ id: row.move.id, toBatchId: row.toBatchId, quantity: row.move.quantity, reason: row.move.reason, by: row.by, undoneBy: row.undoneBy, canUndo });
     }
     const leftoverIn = await tx.select({ id: batchLeftoverMoves.id, fromBatchId: fromRun.batchId, quantity: batchLeftoverMoves.quantity, reason: batchLeftoverMoves.reason, by: user.name })
       .from(batchLeftoverMoves).innerJoin(fromRun, eq(fromRun.id, batchLeftoverMoves.fromMixingRunId)).innerJoin(user, eq(user.id, batchLeftoverMoves.actorId))

@@ -1,8 +1,9 @@
+import Big from "big.js";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { batchLeftoverMoves, batchPackingReceipts, formulas, mixingRuns } from "@/db/schemas/production-schema";
-import { bulkUsed, packingAvailability } from "@/server-functions/manufacturing/packaging/batch-packing-core.server";
+import { batchLeftoverMoves, batchPackingReceipts, formulas, mixingRuns, packagingAllocations } from "@/db/schemas/production-schema";
+import { bulkUsed, chemicalShare, packingAvailability } from "@/server-functions/manufacturing/packaging/batch-packing-core.server";
 import { moveLeftoverCore, undoLeftoverMoveCore } from "@/server-functions/manufacturing/packaging/move-leftover-core.server";
 import { editBatchProducedCore } from "@/server-functions/manufacturing/mixing/edit-batch-produced-core.server";
 import { fixture, record, type PackingFixture, type Tx } from "./batch-packing-fixture";
@@ -135,6 +136,35 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("move leftover", () => {
     const second = await moveLeftoverCore(tx, { fromMixingRunId: f.run.id, toMixingRunId: b.id, quantity: "2", reason }, as(f));
     await record(tx, loose(f, b.id, 1), f.actor);
     await expect(undoLeftoverMoveCore(tx, { moveId: second.moveId }, as(f)))
-      .rejects.toThrow(`Batch ${b.batchId} already packed after this move. Move the kg back instead.`);
+      .rejects.toThrow(`Batch ${b.batchId} already packed or moved bulk after this move. Move it back instead.`);
+  }));
+
+  it("refuses undo when the receiver made a packing job after the move, even if it was cancelled again", () => fixture(async (tx, f) => {
+    const b = await secondBatch(tx, f);
+    const move = await moveLeftoverCore(tx, { fromMixingRunId: f.run.id, toMixingRunId: b.id, quantity: "2", reason }, as(f));
+    // Bulk used is back where it was, but a job was made after the move.
+    await tx.insert(packagingAllocations).values({
+      mixingRunId: b.id, recipeId: f.formats[3].id, warehouseId: f.warehouse.id, operatorId: f.actor.id, initiatorId: f.actor.id,
+      allocatedBulkQuantity: "5.000", allocatedBulkUnit: "kg", allocatedChemicalCost: "55.00", targetContainers: 5, targetCartons: 0, targetLooseUnits: 5,
+      status: "cancelled", createdAt: new Date(Date.now() + 60_000),
+    });
+    expect((await bulkUsed(tx, b.id)).toFixed(3)).toBe("0.000");
+    await expect(undoLeftoverMoveCore(tx, { moveId: move.moveId }, as(f)))
+      .rejects.toThrow(`Batch ${b.batchId} already packed or moved bulk after this move. Move it back instead.`);
+  }));
+
+  it("prices an old-style packing job with the received cost, so the batch still adds up", () => fixture(async (tx, f) => {
+    const b = await secondBatch(tx, f);
+    await moveLeftoverCore(tx, { fromMixingRunId: f.run.id, toMixingRunId: b.id, quantity: "2", reason }, as(f));
+    // An old-style job for half of 502 kg takes (5500 + 20) × 251 / 502.
+    const cost = await chemicalShare(tx, await fresh(tx, b.id), new Big("251"));
+    expect(cost.toFixed(2)).toBe("2760.00");
+    await tx.insert(packagingAllocations).values({
+      mixingRunId: b.id, recipeId: f.formats[3].id, warehouseId: f.warehouse.id, operatorId: f.actor.id, initiatorId: f.actor.id,
+      allocatedBulkQuantity: "251.000", allocatedBulkUnit: "kg", allocatedChemicalCost: cost.toFixed(2), targetContainers: 251, targetCartons: 0, targetLooseUnits: 251, status: "allocated",
+    });
+    // Packing the other half takes the rest: 5520 − 2760.
+    await record(tx, loose(f, b.id, 251), f.actor);
+    expect(await chemicalCosts(tx, b.id)).toEqual(["2760.00"]);
   }));
 });
