@@ -3,7 +3,7 @@ import { and, asc, desc, eq, inArray, isNull, ne, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { db } from "@/db";
-import { batchLeftoverMoves, batchPackingReceipts, formulas, mixingOutputCorrections, mixingRuns, packagingAllocations, packingFilmRolls } from "@/db/schemas/production-schema";
+import { batchLeftoverMoves, batchPackingReceipts, filmRolls, formulas, mixingOutputCorrections, mixingRuns, packagingAllocations, packingFilmRolls } from "@/db/schemas/production-schema";
 import { user } from "@/db/schemas/auth-schema";
 import { packagingMaterials, recipePackaging, recipes } from "@/db/schemas/inventory-schema";
 import { requireAuthMiddleware } from "@/lib/middlewares";
@@ -57,6 +57,14 @@ export const getBatchPackingContextFn = createServerFn()
     const targets = canRecord ? await tx.select({ id: mixingRuns.id, batchId: mixingRuns.batchId, status: mixingRuns.status }).from(mixingRuns)
       .where(and(eq(mixingRuns.formulaId, run.formulaId), eq(mixingRuns.warehouseId, run.warehouseId), ne(mixingRuns.id, run.id), or(eq(mixingRuns.status, "in_progress"), eq(mixingRuns.status, "completed"))))
       .orderBy(desc(mixingRuns.createdAt)).limit(50) : [];
+    // Film rolls on the machine for this floor: the next packing of each film continues its roll.
+    const opener = alias(batchPackingReceipts, "opener");
+    const openerRun = alias(mixingRuns, "opener_run");
+    const openRolls = await tx.select({ id: filmRolls.id, materialId: filmRolls.materialId, weightKg: filmRolls.weightKg, remainingKg: filmRolls.remainingKg, batchId: openerRun.batchId, openedAt: filmRolls.openedAt })
+      .from(filmRolls)
+      .innerJoin(opener, eq(opener.id, filmRolls.openedReceiptId))
+      .innerJoin(openerRun, eq(openerRun.id, opener.mixingRunId))
+      .where(and(eq(filmRolls.warehouseId, run.warehouseId), eq(filmRolls.status, "open")));
     return {
       leftover: { out: leftoverOut, in: leftoverIn, targets },
       warehouseId: run.warehouseId,
@@ -69,6 +77,7 @@ export const getBatchPackingContextFn = createServerFn()
         hasShortfallReason: !!run.shortfallReasonCode,
       },
       producedChanges: changes,
+      openRolls,
       formats: formats.map(format => ({ id: format.id, name: format.name, fillAmount: format.fillAmount ?? "0", fillUnit: format.fillUnit ?? "", containersPerCarton: format.containersPerCarton ?? 0, usesCartons: !!format.cartonPackagingId && (format.containersPerCarton ?? 0) > 0 })),
       receipts: receipts.map(receipt => {
         const receiptAllocations = allocations.filter(allocation => allocation.packingReceiptId === receipt.id);
