@@ -18,7 +18,7 @@ type Props = {
   lots: LotBalance[];
 };
 
-// Where a new roll's kg come from, oldest stock first. Null when stock is short.
+// Where a new roll's kg come from, oldest stock first. Null when stock is short; undefined until a valid weight is typed.
 export function newRollLots(lots: LotBalance[], weightKg: string) {
   if (!/^\d+(?:\.\d{1,3})?$/.test(weightKg.trim()) || new Big(weightKg.trim()).lte(0)) return undefined;
   return rollLotPicks(lots, weightKg.trim());
@@ -78,6 +78,9 @@ export function FilmRollsEditor({ name, rolls: saved, totalPacks, gramsPerPack, 
             )}
             {fromLots === null && (
               <p className="w-full text-sm text-destructive">{`Not enough stock for a ${new Big(roll.weightKg.trim()).toString()} kg roll. Check stock.`}</p>
+            )}
+            {fromLots && fromLots.length === 1 && (
+              <p className="w-full text-sm text-muted-foreground">{`From ${lotDateLabel(fromLots[0], lots)}`}</p>
             )}
             {fromLots && fromLots.length > 1 && (
               <p role="alert" className="w-full rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-sm text-amber-600">

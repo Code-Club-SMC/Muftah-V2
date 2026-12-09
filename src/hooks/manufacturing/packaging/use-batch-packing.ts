@@ -4,6 +4,7 @@ import { getBatchPackingContextFn } from "@/server-functions/manufacturing/packa
 import { editBatchProducedFn } from "@/server-functions/manufacturing/mixing/edit-batch-produced-fn";
 import { moveLeftoverFn, undoLeftoverMoveFn } from "@/server-functions/manufacturing/packaging/move-leftover-fn";
 import { recordBatchPackingFn } from "@/server-functions/manufacturing/packaging/record-batch-packing-fn";
+import { getOpenFilmRollsFn } from "@/server-functions/manufacturing/packaging/get-open-film-rolls-fn";
 import { invalidateStockQueries } from "@/lib/inventory/invalidate-stock";
 
 export function useBatchPacking(mixingRunId: string) {
@@ -38,6 +39,11 @@ export function useRefreshBatchPacking() {
     },
     [client],
   );
+}
+
+// Read-only list of film rolls on the machine.
+export function useOpenFilmRolls() {
+  return useQuery({ queryKey: ["film-rolls", "open"], queryFn: () => getOpenFilmRollsFn() });
 }
 
 export function useRecordBatchPacking() {

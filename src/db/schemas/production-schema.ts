@@ -670,8 +670,6 @@ export const packingMaterialUse = pgTable("packing_material_use", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, t => ({ receiptMaterialIdx: uniqueIndex("packing_material_use_receipt_material_idx").on(t.receiptId, t.materialId) }));
 
-// Each film roll put on the machine for one packing entry. Weight is typed by hand.
-// A finished roll's leftover is loss. An unfinished roll has no loss.
 // Every physical film roll put on the packing machine. It leaves stock whole when put on, oldest stock first
 // (lotId is the oldest lot it came from). One open roll per film per factory floor; it carries from packing
 // to packing until finished. Each packing is charged its film at costPerKg; the packing that finishes the roll
@@ -697,6 +695,7 @@ export const filmRolls = pgTable("film_rolls", {
   amounts: check("film_rolls_amounts_check", sql`${t.remainingKg} >= 0 AND ${t.remainingKg} <= ${t.weightKg} AND ${t.costCharged} <= ${t.totalCost}`),
 }));
 
+// Each roll's part in one packing entry: its weight (kg left) at the start, packs, film used and loss.
 export const packingFilmRolls = pgTable("packing_film_rolls", {
   id: text("id").primaryKey().$defaultFn(() => createId()),
   receiptId: text("receipt_id").notNull().references(() => batchPackingReceipts.id),

@@ -282,6 +282,7 @@ export function BatchPackingEditor({
     const measuredInKg = !!material?.measuredInKg;
     const required = need.total.toString();
     const use = draft.materialUse[materialId];
+    const openRoll = openRollFor(materialId);
     return {
       materialId,
       name: material?.name ?? "Packaging material",
@@ -290,8 +291,8 @@ export function BatchPackingEditor({
       unit: packagingUnit(material),
       required,
       use,
-      openRoll: openRollFor(materialId),
-      used: stockOutFor({ name: material?.name ?? "Packaging material", measuredInKg, needed: required, gramsPerShopper: material?.weightPerPack ?? null, value: use, openRoll: openRollFor(materialId) }),
+      openRoll,
+      used: stockOutFor({ name: material?.name ?? "Packaging material", measuredInKg, needed: required, gramsPerShopper: material?.weightPerPack ?? null, value: use, openRoll }),
       picks: draft.lotPicks[materialId] ?? [],
       lots: lots.data?.[materialId] ?? [],
     };
@@ -313,10 +314,11 @@ export function BatchPackingEditor({
     const name = material?.name ?? "Packaging material";
     const neededAmount = needs.get(materialId)?.total.toString() ?? "0";
     const use = draft.materialUse[materialId];
+    const openRoll = openRollFor(materialId);
     return {
       materialId, name, unit: packagingUnit(material), measuredInKg, gramsPerShopper: material?.weightPerPack ?? null,
-      needed: neededAmount, inUse: needs.has(materialId), counted, use, openRoll: openRollFor(materialId),
-      stockOut: stockOutFor({ name, measuredInKg, needed: neededAmount, gramsPerShopper: material?.weightPerPack ?? null, value: use, openRoll: openRollFor(materialId) }),
+      needed: neededAmount, inUse: needs.has(materialId), counted, use, openRoll,
+      stockOut: stockOutFor({ name, measuredInKg, needed: neededAmount, gramsPerShopper: material?.weightPerPack ?? null, value: use, openRoll }),
       picks: draft.lotPicks[materialId] ?? [], lots: lots.data?.[materialId] ?? [],
     };
   };

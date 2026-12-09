@@ -115,6 +115,13 @@ describe("film rolls", () => {
     expect(screen.getByRole("alert").textContent).toBe("Old stock first: 10 kg from Lot 1 Oct, then 20 kg from Lot 9 Oct.");
   });
 
+  it("says which lot a new roll comes from", () => {
+    render(<Rolls packs={100} lots={[lot("old", "40.000", "01"), lot("new", "50.000", "09")]} />);
+    type("Film roll 1 weight (kg)", "30");
+    expect(screen.getByText("From Lot 1 Oct")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("says when stock is short for a new roll", () => {
     render(<Rolls packs={100} lots={[lot("old", "10.000", "01")]} />);
     type("Film roll 1 weight (kg)", "30");

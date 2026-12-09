@@ -39,8 +39,10 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("packing with actual use", () =>
       .rejects.toThrow("has a roll on the machine with 1.82 kg left. Continue it first.");
     await expect(recordBatchPackingCore(tx, { ...input2, lotPicks: [film([{ weightKg: "1.82", finished: false, carriedRollId: "stale" }]), cartons(20)] }, f.actor))
       .rejects.toThrow("The roll on the machine changed. Reload packing.");
-    // Roll B (1.82 kg left; the typed 9 is ignored) finished after 700 packs = 0.7 kg, so 1.12 kg loss. Roll C 2 kg carries on with the last 100 packs.
-    const second = await recordBatchPackingCore(tx, { ...input2, lotPicks: [film([{ weightKg: "9", finished: true, packs: 700, carriedRollId: open.id }, { weightKg: "2", finished: false }]), cartons(20)] }, f.actor);
+    await expect(recordBatchPackingCore(tx, { ...input2, lotPicks: [film([{ weightKg: "9", finished: true, packs: 700, carriedRollId: open.id }]), cartons(20)] }, f.actor))
+      .rejects.toThrow("The roll on the machine changed. Reload packing.");
+    // Roll B (1.82 kg left) finished after 700 packs = 0.7 kg, so 1.12 kg loss. Roll C 2 kg carries on with the last 100 packs.
+    const second = await recordBatchPackingCore(tx, { ...input2, lotPicks: [film([{ weightKg: "1.820", finished: true, packs: 700, carriedRollId: open.id }, { weightKg: "2", finished: false }]), cartons(20)] }, f.actor);
     const [use2] = await tx.select().from(packingMaterialUse).where(and(eq(packingMaterialUse.receiptId, second.receiptId), eq(packingMaterialUse.materialId, f.primary.id)));
     // Charged: rest of roll B (1040 − 93.60 = 946.40) + 0.1 kg of roll C (52.00). Loss cost = 946.40 − 0.7 × 520.
     expect([use2.usedQuantity, use2.extraQuantity, use2.totalCost, use2.extraCost, use2.lossShoppers]).toEqual(["1.920", "1.120", "998.40", "582.40", 1120]);

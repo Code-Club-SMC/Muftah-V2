@@ -150,7 +150,9 @@ export async function recordBatchPackingCore(tx: Tx, input: BatchPackingInput, a
       const typedRolls = chosen.rolls ?? [];
       const carriedId = typedRolls[0]?.carriedRollId;
       if (open && !carriedId) throw new Error(`${material.name} has a roll on the machine with ${new Big(open.remainingKg).toString()} kg left. Continue it first.`);
-      if (carriedId && carriedId !== open?.id) throw new Error("The roll on the machine changed. Reload packing.");
+      // The kg left the operator saw must still be the roll's kg left: another packing may have used it since.
+      if (carriedId && (carriedId !== open?.id || !/^\d+(?:\.\d{1,3})?$/.test(typedRolls[0].weightKg) || !new Big(typedRolls[0].weightKg).eq(open.remainingKg)))
+        throw new Error("The roll on the machine changed. Reload packing.");
       const rolls = typedRolls.map((roll, index) => (index === 0 && open ? { ...roll, weightKg: open.remainingKg } : roll));
       film = filmRollUse({ name: material.name, rolls, totalPacks: need.total.toNumber(), gramsPerPack: material.weightPerPack });
       used = film.chargedKg;
@@ -168,7 +170,7 @@ export async function recordBatchPackingCore(tx: Tx, input: BatchPackingInput, a
           const takenLots = await takeLotPicks(tx, { warehouseId: run.warehouseId, ref: { materialType: "packaging", materialId }, name: material.name, unit, required: roll.weightKg, picks: lots.map(lot => ({ lotId: lot.lotId, quantity: lot.take })), sourceType: "packing", sourceId: data.requestId, oldestFirst: true });
           const rollCost = takenLots.reduce((sum, lot) => sum.plus(lot.totalCost), new Big(0));
           rollId = createId(); lotId = takenLots[0].lotId; costLeft = rollCost;
-          costPerKg = rollCost.div(roll.weightKg);
+          costPerKg = rollCost.div(roll.weightKg).round(4); // the same stored price every packing uses
           newRolls.push({ id: rollId, warehouseId: run.warehouseId, materialId, lotId, weightKg: roll.weightKg, remainingKg: roll.weightKg, costPerKg: costPerKg.toFixed(4), totalCost: rollCost.toFixed(2), costCharged: "0", status: "open" });
         }
         // A finished roll charges all its remaining cost; otherwise the film used, never more than is left.
