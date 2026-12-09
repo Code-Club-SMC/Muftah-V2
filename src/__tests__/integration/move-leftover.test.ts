@@ -39,6 +39,26 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("leftover in availability and co
     expect(await chemicalCosts(tx, b.id)).toEqual(["2760.00", "2760.00"]);
   }));
 
+  it("the database refuses bad moves on its own", async () => {
+    const cases: [string, Partial<typeof batchLeftoverMoves.$inferInsert> & { sameBatch?: boolean }][] = [
+      ["batch_leftover_moves_different_batches", { sameBatch: true }],
+      ["batch_leftover_moves_positive_quantity", { quantity: "0" }],
+      ["batch_leftover_moves_cost_not_negative", { chemicalCost: "-0.01" }],
+      ["batch_leftover_moves_receiver_used_not_negative", { receiverUsedAtMove: "-1" }],
+      ["batch_leftover_moves_undone_together", { undoneAt: new Date() }],
+    ];
+    for (const [constraint, { sameBatch, ...values }] of cases) {
+      const error = await fixture(async (tx, f) => {
+        const b = await secondBatch(tx, f);
+        await tx.insert(batchLeftoverMoves).values({
+          fromMixingRunId: f.run.id, toMixingRunId: sameBatch ? f.run.id : b.id, quantity: "2.000", chemicalCost: "20.00",
+          receiverUsedAtMove: "0.000", reason: "x", actorId: f.actor.id, ...values,
+        });
+      }).then(() => null, (caught: { cause?: { constraint?: string } }) => caught);
+      expect(error?.cause?.constraint).toBe(constraint);
+    }
+  });
+
   it("ignores undone moves", () => fixture(async (tx, f) => {
     const b = await secondBatch(tx, f);
     await tx.insert(batchLeftoverMoves).values({ fromMixingRunId: f.run.id, toMixingRunId: b.id, quantity: "2.000", chemicalCost: "20.00", receiverUsedAtMove: "0.000", reason: "x", actorId: f.actor.id, undoneAt: new Date(), undoneById: f.actor.id });

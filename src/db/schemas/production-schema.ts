@@ -1,7 +1,8 @@
 import { createId } from "@paralleldrive/cuid2";
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   decimal,
   index,
   integer,
@@ -223,6 +224,12 @@ export const batchLeftoverMoves = pgTable("batch_leftover_moves", {
 }, t => ({
   fromIdx: index("batch_leftover_moves_from_idx").on(t.fromMixingRunId, t.createdAt),
   toIdx: index("batch_leftover_moves_to_idx").on(t.toMixingRunId, t.createdAt),
+  // Same rules the move enforces in code, kept by the database too.
+  differentBatches: check("batch_leftover_moves_different_batches", sql`${t.fromMixingRunId} <> ${t.toMixingRunId}`),
+  positiveQuantity: check("batch_leftover_moves_positive_quantity", sql`${t.quantity} > 0`),
+  costNotNegative: check("batch_leftover_moves_cost_not_negative", sql`${t.chemicalCost} >= 0`),
+  receiverUsedNotNegative: check("batch_leftover_moves_receiver_used_not_negative", sql`${t.receiverUsedAtMove} >= 0`),
+  undoneTogether: check("batch_leftover_moves_undone_together", sql`(${t.undoneAt} is null) = (${t.undoneById} is null)`),
 }));
 
 // ---------------------------------------------------------------------------
