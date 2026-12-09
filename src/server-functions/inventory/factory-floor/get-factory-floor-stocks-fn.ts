@@ -4,6 +4,7 @@ import Big from "big.js";
 import { db, warehouses } from "@/db";
 import { mixingRuns } from "@/db/schemas/production-schema";
 import { requireFactoryFloorViewMiddleware } from "@/lib/middlewares";
+import { leftoverTotals } from "@/lib/production/leftover-moves.server";
 import { chemicalReportCoverage } from "@/lib/inventory/chemical-report-coverage.server";
 
 export const getFactoryFloorStockFn = createServerFn()
@@ -68,6 +69,7 @@ export const getFactoryFloorStockFn = createServerFn()
       },
       orderBy: [desc(mixingRuns.actualCompletionDate), desc(mixingRuns.id)],
     });
+    const leftover = await leftoverTotals(db, batches.map((batch) => batch.id));
     const mixedBulk = batches.flatMap((batch) => {
       // Match the reservation rule used when creating a packing job.
       const reserved = batch.packagingAllocations
@@ -77,7 +79,9 @@ export const getFactoryFloorStockFn = createServerFn()
           new Big(0),
         );
       const loss = (batch.packingReceipts ?? []).reduce((total, receipt) => total.plus(receipt.lossBulk), new Big(0));
-      const remaining = new Big(batch.actualBulkProduced ?? 0).minus(reserved).minus(loss);
+      // Same rule as packing: produced plus leftover received, minus reserved, packing loss and leftover moved out.
+      const moves = leftover.get(batch.id)!;
+      const remaining = new Big(batch.actualBulkProduced ?? 0).plus(moves.receivedQty).minus(reserved).minus(loss).minus(moves.movedQty);
       const available = remaining.gt(0) ? remaining : new Big(0);
       const hasPendingPacking = batch.packagingAllocations.some(
         (allocation) =>

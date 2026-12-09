@@ -11,6 +11,7 @@ import { packagingUnit } from "@/lib/inventory/material-units";
 import { PACKING_REASONS, POWDER_LOSS_REASONS, checkReason, checkTakenPieces, piecesUse, reasonCodes } from "@/lib/production/material-use";
 import { MAX_FILM_ROLLS, filmRollInputSchema, filmRollUse } from "@/lib/production/film-rolls";
 import { lockFinishedGoods } from "@/lib/production/finished-goods-lock.server";
+import { leftoverFor } from "@/lib/production/leftover-moves.server";
 import { hasPermission } from "@/lib/rbac";
 import { z } from "zod";
 
@@ -38,10 +39,33 @@ export function authorizePacking(actor: PackingActor, operatorId: string, read =
   if (actor.id !== operatorId) throw new Error("This mixing batch is assigned to another operator");
   if (!hasPermission(actor.permissions, read ? "operator.run.read" : "operator.run.complete")) throw new Error(read ? "You do not have permission to read this batch" : "You do not have permission to record packing");
 }
+// Bulk already taken from a batch: reserved by packing (saved packs and legacy jobs), packing loss, and moved to other batches.
+export async function bulkUsed(tx: Tx, runId: string) {
+  const [reserved] = await tx.select({ amount: sql<string>`coalesce(sum(${packagingAllocations.allocatedBulkQuantity}), 0)` }).from(packagingAllocations).where(and(eq(packagingAllocations.mixingRunId, runId), ne(packagingAllocations.status, "cancelled")));
+  const [loss] = await tx.select({ amount: sql<string>`coalesce(sum(${batchPackingReceipts.lossBulk}), 0)` }).from(batchPackingReceipts).where(eq(batchPackingReceipts.mixingRunId, runId));
+  const leftover = await leftoverFor(tx, runId);
+  return new Big(reserved.amount).plus(loss.amount).plus(leftover.movedQty);
+}
+// What is left to pack: produced plus leftover received, minus everything already used.
 export async function packingAvailability(tx: Tx, run: typeof mixingRuns.$inferSelect) {
-  const [reserved] = await tx.select({ amount: sql<string>`coalesce(sum(${packagingAllocations.allocatedBulkQuantity}), 0)` }).from(packagingAllocations).where(and(eq(packagingAllocations.mixingRunId, run.id), ne(packagingAllocations.status, "cancelled")));
-  const [loss] = await tx.select({ amount: sql<string>`coalesce(sum(${batchPackingReceipts.lossBulk}), 0)` }).from(batchPackingReceipts).where(eq(batchPackingReceipts.mixingRunId, run.id));
-  return new Big(run.actualBulkProduced ?? 0).minus(reserved.amount).minus(loss.amount);
+  const leftover = await leftoverFor(tx, run.id);
+  return new Big(run.actualBulkProduced ?? 0).plus(leftover.receivedQty).minus(await bulkUsed(tx, run.id));
+}
+// Chemical cost for taking `bulk` more kg from a batch, split cumulatively so the batch cost always adds up.
+// The pool is the batch's own cost and kg plus leftover received, minus legacy jobs that keep their own cost.
+// Earlier packs and moves out are "prior". After batch produced goes up, prior may already hold more than
+// its new share: this taking then costs 0 and later ones catch up.
+export async function chemicalShare(tx: Tx, run: typeof mixingRuns.$inferSelect, bulk: Big) {
+  const [legacy] = await tx.select({ bulk: sql<string>`coalesce(sum(${packagingAllocations.allocatedBulkQuantity}), 0)`, cost: sql<string>`coalesce(sum(${packagingAllocations.allocatedChemicalCost}), 0)` }).from(packagingAllocations).where(and(eq(packagingAllocations.mixingRunId, run.id), ne(packagingAllocations.status, "cancelled"), isNull(packagingAllocations.packingReceiptId)));
+  const [prior] = await tx.select({ bulk: sql<string>`coalesce(sum(${batchPackingReceipts.bulkConsumed} + ${batchPackingReceipts.lossBulk}), 0)`, cost: sql<string>`coalesce(sum((${batchPackingReceipts.costAudit}->>'chemicalCost')::numeric), 0)` }).from(batchPackingReceipts).where(eq(batchPackingReceipts.mixingRunId, run.id));
+  const leftover = await leftoverFor(tx, run.id);
+  const remainingCost = new Big(run.totalChemicalCost ?? 0).plus(leftover.receivedCost).minus(legacy.cost);
+  const remainingBulk = new Big(run.actualBulkProduced ?? 0).plus(leftover.receivedQty).minus(legacy.bulk);
+  if (remainingCost.lt(0)) throw new Error("Existing packing cost reservations require reconciliation before recording packing");
+  const priorBulk = new Big(prior.bulk).plus(leftover.movedQty);
+  const priorCost = new Big(prior.cost).plus(leftover.movedCost);
+  const owed = remainingCost.times(priorBulk.plus(bulk)).div(remainingBulk).round(2).minus(priorCost);
+  return owed.lt(0) ? new Big(0) : owed;
 }
 export async function recordBatchPackingCore(tx: Tx, input: BatchPackingInput, actor: PackingActor) {
   const data = batchPackingSchema.parse(input);
@@ -141,17 +165,7 @@ export async function recordBatchPackingCore(tx: Tx, input: BatchPackingInput, a
   }
   if (data.lotPicks.some(row => !needs.has(row.materialId))) throw new Error("Lots were picked for a material this packing does not use");
   await lockFinishedGoods(tx, run.warehouseId, ids);
-  // Legacy jobs retain their reserved bulk and cost. Allocate the remaining
-  // pool cumulatively so splitting a receipt cannot create or lose cents.
-  const [legacy] = await tx.select({ bulk: sql<string>`coalesce(sum(${packagingAllocations.allocatedBulkQuantity}), 0)`, cost: sql<string>`coalesce(sum(${packagingAllocations.allocatedChemicalCost}), 0)` }).from(packagingAllocations).where(and(eq(packagingAllocations.mixingRunId, run.id), ne(packagingAllocations.status, "cancelled"), isNull(packagingAllocations.packingReceiptId)));
-  const [prior] = await tx.select({ bulk: sql<string>`coalesce(sum(${batchPackingReceipts.bulkConsumed} + ${batchPackingReceipts.lossBulk}), 0)`, cost: sql<string>`coalesce(sum((${batchPackingReceipts.costAudit}->>'chemicalCost')::numeric), 0)` }).from(batchPackingReceipts).where(eq(batchPackingReceipts.mixingRunId, run.id));
-  const remainingCost = new Big(run.totalChemicalCost ?? 0).minus(legacy.cost);
-  const remainingBulk = new Big(run.actualBulkProduced!).minus(legacy.bulk);
-  if (remainingCost.lt(0)) throw new Error("Existing packing cost reservations require reconciliation before recording packing");
-  // After batch produced goes up, earlier packs may already hold more than their new share.
-  // This packing then takes 0, and later packings catch up, so the batch cost still adds up in full.
-  const owed = remainingCost.times(new Big(prior.bulk).plus(consumed).plus(lossBulk)).div(remainingBulk).round(2).minus(prior.cost);
-  const chemicalTotal = owed.lt(0) ? new Big(0) : owed;
+  const chemicalTotal = await chemicalShare(tx, run, consumed.plus(lossBulk));
   const [receipt] = await tx.insert(batchPackingReceipts).values({ mixingRunId: run.id, requestId: data.requestId, requestPayload: payload, actorId: actor.id, packedAt: data.packedAt, bulkConsumed: consumed.toFixed(3), lossBulk, lossReasonCode: data.lossReason ?? null, lossReason: data.lossNote?.trim() || null, totalPacks, costAudit: { chemicalCost: chemicalTotal.toFixed(2), lossCostPolicy: "Loss chemical cost is absorbed by this receipt's outputs, apportioned by actual bulk consumed" } }).returning();
   if (useRows.length) await tx.insert(packingMaterialUse).values(useRows.map(row => ({ ...row, receiptId: receipt.id })));
   if (rollRows.length) await tx.insert(packingFilmRolls).values(rollRows.map(row => ({ ...row, receiptId: receipt.id })));

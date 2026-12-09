@@ -5,7 +5,7 @@ import type { db } from "@/db";
 import { mixingOutputCorrections, mixingRuns } from "@/db/schemas/production-schema";
 import { logActivityQuiet } from "@/lib/activity-logger.server";
 import { MIXING_REASONS, checkReason, reasonCodes } from "@/lib/production/material-use";
-import { authorizePacking, packingAvailability, type PackingActor } from "@/server-functions/manufacturing/packaging/batch-packing-core.server";
+import { authorizePacking, bulkUsed, type PackingActor } from "@/server-functions/manufacturing/packaging/batch-packing-core.server";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -32,7 +32,7 @@ export async function editBatchProducedCore(tx: Tx, input: EditBatchProducedInpu
   if (produced.lte(0)) throw new Error("Batch produced must be more than 0");
   const previous = new Big(run.actualBulkProduced ?? 0);
   if (produced.eq(previous)) throw new Error("Enter a different amount");
-  const used = previous.minus(await packingAvailability(tx, run));
+  const used = await bulkUsed(tx, run.id);
   if (produced.lt(used)) throw new Error(`${used.toString()} ${run.bulkUnit} is already packed. Batch produced can't be less than that.`);
   const target = new Big(run.targetBulkQuantity);
   const yieldPercentage = produced.div(target).times(100).round(2, Big.roundHalfUp);

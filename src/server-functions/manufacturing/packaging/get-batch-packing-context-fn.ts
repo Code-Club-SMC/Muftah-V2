@@ -1,5 +1,4 @@
 import { createServerFn } from "@tanstack/react-start";
-import Big from "big.js";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
@@ -7,7 +6,7 @@ import { batchPackingReceipts, formulas, mixingOutputCorrections, mixingRuns, pa
 import { user } from "@/db/schemas/auth-schema";
 import { packagingMaterials, recipePackaging, recipes } from "@/db/schemas/inventory-schema";
 import { requireAuthMiddleware } from "@/lib/middlewares";
-import { authorizePacking, packingAvailability } from "./batch-packing-core.server";
+import { authorizePacking, bulkUsed, packingAvailability } from "./batch-packing-core.server";
 import { hasPermission } from "@/lib/rbac";
 import { summarizePackingCosts } from "@/lib/production/cost-summary";
 
@@ -48,7 +47,7 @@ export const getBatchPackingContextFn = createServerFn()
       materials,
       batch: { id: run.id, batchId: run.batchId, formulaName: formula.name, bulkUnit: run.bulkUnit, producedBulk: run.actualBulkProduced ?? "0.000", availableBulk: available.toFixed(3), canRecord,
         targetBulk: run.targetBulkQuantity,
-        packedBulk: new Big(run.actualBulkProduced ?? 0).minus(available).toFixed(3),
+        packedBulk: (await bulkUsed(tx, run.id)).toFixed(3),
         hasShortfallReason: !!run.shortfallReasonCode,
       },
       producedChanges: changes,

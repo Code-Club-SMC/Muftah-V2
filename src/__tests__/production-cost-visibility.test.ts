@@ -27,6 +27,7 @@ vi.mock(
   () => ({
     authorizePacking: vi.fn(),
     packingAvailability: async () => new (await import("big.js")).default("10"),
+    bulkUsed: async () => new (await import("big.js")).default("0"),
   }),
 );
 
@@ -106,6 +107,7 @@ describe("production cost visibility at the server boundary", () => {
             query.orderBy = () => query;
             query.innerJoin = () => query;
             query.limit = () => query;
+            query.groupBy = () => query;
             return query;
           },
         }),
