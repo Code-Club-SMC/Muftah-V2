@@ -11,7 +11,7 @@ import { packagingUnit } from "@/lib/inventory/material-units";
 import { PACKING_REASONS, POWDER_LOSS_REASONS, checkReason, checkTakenPieces, piecesUse, reasonCodes } from "@/lib/production/material-use";
 import { MAX_FILM_ROLLS, filmRollInputSchema, filmRollUse } from "@/lib/production/film-rolls";
 import { lockFinishedGoods } from "@/lib/production/finished-goods-lock.server";
-import { leftoverFor } from "@/lib/production/leftover-moves.server";
+import { leftoverFor, leftoverTotals, type LeftoverTotals } from "@/lib/production/leftover-moves.server";
 import { hasPermission } from "@/lib/rbac";
 import { z } from "zod";
 
@@ -39,17 +39,30 @@ export function authorizePacking(actor: PackingActor, operatorId: string, read =
   if (actor.id !== operatorId) throw new Error("This mixing batch is assigned to another operator");
   if (!hasPermission(actor.permissions, read ? "operator.run.read" : "operator.run.complete")) throw new Error(read ? "You do not have permission to read this batch" : "You do not have permission to record packing");
 }
-// Bulk already taken from a batch: reserved by packing (saved packs and legacy jobs), packing loss, and moved to other batches.
+// Bulk already taken from each batch: reserved by packing (saved packs and legacy jobs), packing loss,
+// and moved to other batches. Also returns the leftover totals it read. A fixed number of queries for any number of batches.
+export async function bulkUsage(tx: Tx, runIds: string[]) {
+  const usage = new Map<string, { used: Big; leftover: LeftoverTotals }>();
+  if (!runIds.length) return usage;
+  const reserved = await tx.select({ runId: packagingAllocations.mixingRunId, amount: sql<string>`sum(${packagingAllocations.allocatedBulkQuantity})` }).from(packagingAllocations)
+    .where(and(inArray(packagingAllocations.mixingRunId, runIds), ne(packagingAllocations.status, "cancelled"))).groupBy(packagingAllocations.mixingRunId);
+  const loss = await tx.select({ runId: batchPackingReceipts.mixingRunId, amount: sql<string>`sum(${batchPackingReceipts.lossBulk})` }).from(batchPackingReceipts)
+    .where(inArray(batchPackingReceipts.mixingRunId, runIds)).groupBy(batchPackingReceipts.mixingRunId);
+  const leftover = await leftoverTotals(tx, runIds);
+  const amount = (rows: { runId: string; amount: string }[], runId: string) => rows.find((row) => row.runId === runId)?.amount ?? "0";
+  for (const runId of runIds) {
+    const moves = leftover.get(runId)!;
+    usage.set(runId, { used: new Big(amount(reserved, runId)).plus(amount(loss, runId)).plus(moves.movedQty), leftover: moves });
+  }
+  return usage;
+}
 export async function bulkUsed(tx: Tx, runId: string) {
-  const [reserved] = await tx.select({ amount: sql<string>`coalesce(sum(${packagingAllocations.allocatedBulkQuantity}), 0)` }).from(packagingAllocations).where(and(eq(packagingAllocations.mixingRunId, runId), ne(packagingAllocations.status, "cancelled")));
-  const [loss] = await tx.select({ amount: sql<string>`coalesce(sum(${batchPackingReceipts.lossBulk}), 0)` }).from(batchPackingReceipts).where(eq(batchPackingReceipts.mixingRunId, runId));
-  const leftover = await leftoverFor(tx, runId);
-  return new Big(reserved.amount).plus(loss.amount).plus(leftover.movedQty);
+  return (await bulkUsage(tx, [runId])).get(runId)!.used;
 }
 // What is left to pack: produced plus leftover received, minus everything already used.
 export async function packingAvailability(tx: Tx, run: typeof mixingRuns.$inferSelect) {
-  const leftover = await leftoverFor(tx, run.id);
-  return new Big(run.actualBulkProduced ?? 0).plus(leftover.receivedQty).minus(await bulkUsed(tx, run.id));
+  const { used, leftover } = (await bulkUsage(tx, [run.id])).get(run.id)!;
+  return new Big(run.actualBulkProduced ?? 0).plus(leftover.receivedQty).minus(used);
 }
 // Chemical cost for taking `bulk` more kg from a batch, split cumulatively so the batch cost always adds up.
 // The pool is the batch's own cost and kg plus leftover received, minus legacy jobs that keep their own cost.

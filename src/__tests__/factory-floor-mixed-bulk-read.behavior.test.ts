@@ -67,7 +67,7 @@ describe("factory-floor mixed bulk", () => {
     const where = mocks.batches.mock.calls[0][0].where;
     const generated = new PgDialect().sqlToQuery(where);
     expect(generated.params).toEqual(["north", "completed", "0", "completed", "in_progress"]);
-    expect(generated.sql).toContain('"batch_leftover_moves"."undone_at" is null');
+    expect(generated.sql).toContain('from "batch_leftover_moves" where "undone_at" is null');
     expect(generated.sql).toContain('"mixing_runs"."warehouse_id"');
     expect(result.mixedBulk).toEqual([
       {

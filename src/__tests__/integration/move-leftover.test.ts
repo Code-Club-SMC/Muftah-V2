@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { batchLeftoverMoves, batchPackingReceipts, formulas, mixingRuns, packagingAllocations } from "@/db/schemas/production-schema";
 import { bulkUsed, chemicalShare, packingAvailability } from "@/server-functions/manufacturing/packaging/batch-packing-core.server";
 import { moveLeftoverCore, undoLeftoverMoveCore } from "@/server-functions/manufacturing/packaging/move-leftover-core.server";
+import { unpackedBulk } from "@/lib/production/unpacked-bulk.server";
+import { user } from "@/db/schemas/auth-schema";
 import { editBatchProducedCore } from "@/server-functions/manufacturing/mixing/edit-batch-produced-core.server";
 import { fixture, record, type PackingFixture, type Tx } from "./batch-packing-fixture";
 
@@ -103,6 +105,27 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("move leftover", () => {
     expect(result.activity.map((entry) => [entry.entityId, entry.action])).toEqual([[f.run.id, "leftover_moved"], [b.id, "leftover_received"]]);
     expect(result.activity[0].description).toContain(reason);
     expect(result.activity.every((entry) => entry.description.includes("Packing actor"))).toBe(true);
+  }));
+
+  it("lets a manager who is not the batch's operator move leftover", () => fixture(async (tx, f) => {
+    const b = await secondBatch(tx, f);
+    const id = randomUUID();
+    await tx.insert(user).values({ id, name: "Manager", email: `${id}@test.invalid` });
+    const result = await moveLeftoverCore(tx, { fromMixingRunId: f.run.id, toMixingRunId: b.id, quantity: "2", reason }, { id, name: "Manager", permissions: ["manufacturing.run.manage"] });
+    const [move] = await tx.select().from(batchLeftoverMoves).where(eq(batchLeftoverMoves.id, result.moveId));
+    expect(move.actorId).toBe(id);
+    expect(result.activity[0].description).toContain("Manager");
+  }));
+
+  it("keeps factory floor unpacked bulk right for both batches, even while the receiver is mixing", () => fixture(async (tx, f) => {
+    const b = await secondBatch(tx, f, { status: "in_progress", actualBulkProduced: "0", totalChemicalCost: null });
+    const floor = async () => new Map((await unpackedBulk(tx, f.warehouse.id)).map((row) => [row.id, row.availableQuantity]));
+    expect((await floor()).get(b.id)).toBeUndefined();
+    const move = await moveLeftoverCore(tx, { fromMixingRunId: f.run.id, toMixingRunId: b.id, quantity: "2", reason }, as(f));
+    expect([(await floor()).get(f.run.id), (await floor()).get(b.id)]).toEqual(["498", "2"]);
+    await undoLeftoverMoveCore(tx, { moveId: move.moveId }, as(f));
+    const after = await floor();
+    expect([after.get(f.run.id), after.get(b.id)]).toEqual(["500", undefined]);
   }));
 
   it("can move into a batch that is still mixing", () => fixture(async (tx, f) => {
