@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { mixingOutputCorrections, mixingRuns } from "@/db/schemas/production-schema";
+import { batchPackingReceipts, mixingOutputCorrections, mixingRuns } from "@/db/schemas/production-schema";
 import { editBatchProducedCore } from "@/server-functions/manufacturing/mixing/edit-batch-produced-core.server";
 import { fixture, record } from "./batch-packing-fixture";
 
@@ -44,5 +45,20 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("edit batch produced", () => {
     await tx.update(mixingRuns).set({ status: "in_progress" }).where(eq(mixingRuns.id, f.run.id));
     await expect(editBatchProducedCore(tx, { mixingRunId: f.run.id, produced: "505", reason }, { ...f.actor, name: "Packing actor" }))
       .rejects.toThrow("Batch produced can be changed here only after mixing is complete");
+  }));
+
+  it("lets a small packing through after a raise, at no chemical cost, and the batch cost still adds up", () => fixture(async (tx, f) => {
+    const actor = { ...f.actor, name: "Packing actor" };
+    const loose = (packs: number) => ({ ...f.input, requestId: randomUUID(), lines: [{ recipeId: f.formats[3].id, fullCartons: 0, partialPacks: 0, loosePacks: packs }] });
+    // 200 kg packed takes 5000 × 200 / 500 = 2000.
+    await record(tx, { ...f.input, requestId: randomUUID(), lines: [f.input.lines[0]] }, f.actor);
+    await editBatchProducedCore(tx, { mixingRunId: f.run.id, produced: "600", reason }, actor);
+    // 1 kg more: 5000 × 201 / 600 − 2000 is below 0, so it takes 0.
+    await record(tx, loose(1), f.actor);
+    // The rest of the batch takes what is left of the cost.
+    await record(tx, loose(399), f.actor);
+    const receipts = await tx.select().from(batchPackingReceipts).where(eq(batchPackingReceipts.mixingRunId, f.run.id));
+    const costs = receipts.map((row) => (row.costAudit as { chemicalCost: string }).chemicalCost).sort((a, b) => Number(a) - Number(b));
+    expect(costs).toEqual(["0.00", "2000.00", "3000.00"]);
   }));
 });

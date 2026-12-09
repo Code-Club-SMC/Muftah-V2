@@ -147,8 +147,11 @@ export async function recordBatchPackingCore(tx: Tx, input: BatchPackingInput, a
   const [prior] = await tx.select({ bulk: sql<string>`coalesce(sum(${batchPackingReceipts.bulkConsumed} + ${batchPackingReceipts.lossBulk}), 0)`, cost: sql<string>`coalesce(sum((${batchPackingReceipts.costAudit}->>'chemicalCost')::numeric), 0)` }).from(batchPackingReceipts).where(eq(batchPackingReceipts.mixingRunId, run.id));
   const remainingCost = new Big(run.totalChemicalCost ?? 0).minus(legacy.cost);
   const remainingBulk = new Big(run.actualBulkProduced!).minus(legacy.bulk);
-  const chemicalTotal = remainingCost.times(new Big(prior.bulk).plus(consumed).plus(lossBulk)).div(remainingBulk).round(2).minus(prior.cost);
-  if (remainingCost.lt(0) || chemicalTotal.lt(0)) throw new Error("Existing packing cost reservations require reconciliation before recording packing");
+  if (remainingCost.lt(0)) throw new Error("Existing packing cost reservations require reconciliation before recording packing");
+  // After batch produced goes up, earlier packs may already hold more than their new share.
+  // This packing then takes 0, and later packings catch up, so the batch cost still adds up in full.
+  const owed = remainingCost.times(new Big(prior.bulk).plus(consumed).plus(lossBulk)).div(remainingBulk).round(2).minus(prior.cost);
+  const chemicalTotal = owed.lt(0) ? new Big(0) : owed;
   const [receipt] = await tx.insert(batchPackingReceipts).values({ mixingRunId: run.id, requestId: data.requestId, requestPayload: payload, actorId: actor.id, packedAt: data.packedAt, bulkConsumed: consumed.toFixed(3), lossBulk, lossReasonCode: data.lossReason ?? null, lossReason: data.lossNote?.trim() || null, totalPacks, costAudit: { chemicalCost: chemicalTotal.toFixed(2), lossCostPolicy: "Loss chemical cost is absorbed by this receipt's outputs, apportioned by actual bulk consumed" } }).returning();
   if (useRows.length) await tx.insert(packingMaterialUse).values(useRows.map(row => ({ ...row, receiptId: receipt.id })));
   if (rollRows.length) await tx.insert(packingFilmRolls).values(rollRows.map(row => ({ ...row, receiptId: receipt.id })));
