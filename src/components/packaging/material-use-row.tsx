@@ -19,7 +19,7 @@ function filmFor(input: RowInput) {
 // Blank until the operator has typed enough to know.
 export function stockOutFor(input: RowInput) {
   try {
-    if (input.measuredInKg) return new Big(filmFor(input).takenKg).toString();
+    if (input.measuredInKg) return new Big(filmFor(input).newStockKg).toString();
     if (!input.value?.taken.trim()) return "";
     return new Big(piecesUse(input.needed, input.value.taken).fromStock).toString();
   } catch {
