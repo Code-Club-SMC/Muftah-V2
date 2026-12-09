@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { db } from "@/db";
 import { mixingOutputCorrections, mixingRuns } from "@/db/schemas/production-schema";
-import { logActivityQuiet } from "@/lib/activity-logger.server";
+import type { LogActivityParams } from "@/lib/activity-logger.server";
 import { MIXING_REASONS, checkReason, reasonCodes } from "@/lib/production/material-use";
 import { authorizePacking, bulkUsed, type PackingActor } from "@/server-functions/manufacturing/packaging/batch-packing-core.server";
 
@@ -60,10 +60,10 @@ export async function editBatchProducedCore(tx: Tx, input: EditBatchProducedInpu
     chemicalCostPerUnit: new Big(run.totalChemicalCost ?? 0).div(produced).toFixed(4),
   }).where(eq(mixingRuns.id, run.id));
   await tx.insert(mixingOutputCorrections).values({ mixingRunId: run.id, previousQuantity: previous.toFixed(3), newQuantity: produced.toFixed(3), reason: data.reason, actorId: actor.id });
-  logActivityQuiet({
-    module: "manufacturing", action: "updated", entityType: "mixing_run", entityLabel: run.batchId,
+  const activity: LogActivityParams[] = [{
+    module: "manufacturing", action: "updated", entityType: "mixing_run", entityId: run.id, entityLabel: run.batchId,
     actorId: actor.id, actorName: actor.name,
     description: `Changed batch produced from ${previous.toFixed(3)} to ${produced.toFixed(3)} ${run.bulkUnit} for mixing batch ${run.batchId}: ${data.reason}`,
-  });
-  return { success: true as const, mixingRunId: run.id, produced: produced.toFixed(3) };
+  }];
+  return { success: true as const, mixingRunId: run.id, produced: produced.toFixed(3), activity };
 }

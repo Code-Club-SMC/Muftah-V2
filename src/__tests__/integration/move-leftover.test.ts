@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { batchLeftoverMoves, batchPackingReceipts, mixingRuns } from "@/db/schemas/production-schema";
+import { batchLeftoverMoves, batchPackingReceipts, formulas, mixingRuns } from "@/db/schemas/production-schema";
 import { bulkUsed, packingAvailability } from "@/server-functions/manufacturing/packaging/batch-packing-core.server";
+import { moveLeftoverCore, undoLeftoverMoveCore } from "@/server-functions/manufacturing/packaging/move-leftover-core.server";
 import { editBatchProducedCore } from "@/server-functions/manufacturing/mixing/edit-batch-produced-core.server";
 import { fixture, record, type PackingFixture, type Tx } from "./batch-packing-fixture";
 
@@ -54,5 +55,82 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("leftover in availability and co
     // Received kg is not part of B's produced: B can go down to 0 used.
     await editBatchProducedCore(tx, { mixingRunId: b.id, produced: "1", reason: "Re-weighed", shortfallReason: "spill" }, actor);
     expect((await packingAvailability(tx, await fresh(tx, b.id))).toFixed(3)).toBe("3.000");
+  }));
+});
+
+describe.skipIf(!process.env.TEST_DATABASE_URL)("move leftover", () => {
+  const reason = "No 2 kg pack size";
+  const as = (f: PackingFixture) => ({ ...f.actor, name: "Packing actor" });
+
+  it("moves kg with its cost share and both batches still add up", () => fixture(async (tx, f) => {
+    const b = await secondBatch(tx, f);
+    // A: 200 kg packed for 5000 × 200 / 500 = 2000.
+    await record(tx, { ...f.input, requestId: randomUUID(), lines: [f.input.lines[0]] }, f.actor);
+    const result = await moveLeftoverCore(tx, { fromMixingRunId: f.run.id, toMixingRunId: b.id, quantity: "2", reason }, as(f));
+    const [move] = await tx.select().from(batchLeftoverMoves).where(eq(batchLeftoverMoves.id, result.moveId));
+    // 5000 × 202 / 500 − 2000 = 20.
+    expect([move.quantity, move.chemicalCost, move.receiverUsedAtMove, move.reason, move.actorId]).toEqual(["2.000", "20.00", "0.000", reason, f.actor.id]);
+    // A's batch produced and yield don't change.
+    const a = await fresh(tx, f.run.id);
+    expect([a.actualBulkProduced, a.totalChemicalCost]).toEqual(["500.000", "5000.00"]);
+    // The rest of A (298 kg) takes 5000 − 2000 − 20 = 2980.
+    await record(tx, loose(f, f.run.id, 298), f.actor);
+    expect(await chemicalCosts(tx, f.run.id)).toEqual(["2000.00", "2980.00"]);
+    // B packs all 502 kg for 5500 + 20.
+    await record(tx, loose(f, b.id, 502), f.actor);
+    expect(await chemicalCosts(tx, b.id)).toEqual(["5520.00"]);
+    expect(result.activity.map((entry) => [entry.entityId, entry.action])).toEqual([[f.run.id, "leftover_moved"], [b.id, "leftover_received"]]);
+    expect(result.activity[0].description).toContain(reason);
+  }));
+
+  it("can move into a batch that is still mixing", () => fixture(async (tx, f) => {
+    const b = await secondBatch(tx, f, { status: "in_progress", actualBulkProduced: "0", totalChemicalCost: null });
+    await moveLeftoverCore(tx, { fromMixingRunId: f.run.id, toMixingRunId: b.id, quantity: "2", reason }, as(f));
+    await tx.update(mixingRuns).set({ status: "completed", actualBulkProduced: "500", totalChemicalCost: "5500" }).where(eq(mixingRuns.id, b.id));
+    expect((await packingAvailability(tx, await fresh(tx, b.id))).toFixed(3)).toBe("502.000");
+  }));
+
+  it("passes leftover on again, A to B to C", () => fixture(async (tx, f) => {
+    const b = await secondBatch(tx, f);
+    const c = await secondBatch(tx, f);
+    await moveLeftoverCore(tx, { fromMixingRunId: f.run.id, toMixingRunId: b.id, quantity: "2", reason }, as(f));
+    await moveLeftoverCore(tx, { fromMixingRunId: b.id, toMixingRunId: c.id, quantity: "502", reason }, as(f));
+    expect((await packingAvailability(tx, await fresh(tx, b.id))).toFixed(3)).toBe("0.000");
+    expect((await packingAvailability(tx, await fresh(tx, c.id))).toFixed(3)).toBe("1002.000");
+  }));
+
+  it("checks formula, status, amount, reason, batch and permission", () => fixture(async (tx, f) => {
+    const b = await secondBatch(tx, f);
+    const move = (values: Partial<{ toMixingRunId: string; quantity: string; reason: string }>, actor = as(f)) =>
+      moveLeftoverCore(tx, { fromMixingRunId: f.run.id, toMixingRunId: b.id, quantity: "2", reason, ...values }, actor);
+    await expect(move({ reason: " " })).rejects.toThrow("Enter why the leftover is moving.");
+    await expect(move({ toMixingRunId: f.run.id })).rejects.toThrow("Pick a different batch.");
+    await expect(move({ quantity: "500.001" })).rejects.toThrow("Only 500 kg is left to pack.");
+    await expect(move({ quantity: "0" })).rejects.toThrow("Enter more than 0 kg.");
+    await expect(move({}, { id: "someone-else", name: "Other", permissions: ["operator.run.complete"] })).rejects.toThrow("assigned to another operator");
+    await tx.update(mixingRuns).set({ status: "scheduled" }).where(eq(mixingRuns.id, b.id));
+    await expect(move({})).rejects.toThrow("That batch is not mixing or complete.");
+    const [otherFormula] = await tx.insert(formulas).values({ productId: f.product.id, name: randomUUID(), batchSize: "500", batchUnit: "kg" }).returning();
+    const d = await secondBatch(tx, f, { formulaId: otherFormula.id });
+    await expect(move({ toMixingRunId: d.id })).rejects.toThrow("Pick a batch of the same formula.");
+    await tx.update(mixingRuns).set({ status: "in_progress" }).where(eq(mixingRuns.id, f.run.id));
+    await expect(move({})).rejects.toThrow("Leftover can be moved only after mixing is complete.");
+  }));
+
+  it("undoes a move, and refuses once the receiver packed or moved after it", () => fixture(async (tx, f) => {
+    const b = await secondBatch(tx, f);
+    const first = await moveLeftoverCore(tx, { fromMixingRunId: f.run.id, toMixingRunId: b.id, quantity: "2", reason }, as(f));
+    const undone = await undoLeftoverMoveCore(tx, { moveId: first.moveId }, as(f));
+    expect((await packingAvailability(tx, await fresh(tx, f.run.id))).toFixed(3)).toBe("500.000");
+    expect((await packingAvailability(tx, await fresh(tx, b.id))).toFixed(3)).toBe("500.000");
+    const [row] = await tx.select().from(batchLeftoverMoves).where(eq(batchLeftoverMoves.id, first.moveId));
+    expect([!!row.undoneAt, row.undoneById]).toEqual([true, f.actor.id]);
+    expect(undone.activity.map((entry) => entry.action)).toEqual(["leftover_move_undone", "leftover_move_undone"]);
+    await expect(undoLeftoverMoveCore(tx, { moveId: first.moveId }, as(f))).rejects.toThrow("This move is already undone.");
+
+    const second = await moveLeftoverCore(tx, { fromMixingRunId: f.run.id, toMixingRunId: b.id, quantity: "2", reason }, as(f));
+    await record(tx, loose(f, b.id, 1), f.actor);
+    await expect(undoLeftoverMoveCore(tx, { moveId: second.moveId }, as(f)))
+      .rejects.toThrow(`Batch ${b.batchId} already packed after this move. Move the kg back instead.`);
   }));
 });
