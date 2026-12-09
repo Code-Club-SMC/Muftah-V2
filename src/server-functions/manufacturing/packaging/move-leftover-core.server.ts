@@ -43,6 +43,7 @@ export async function moveLeftoverCore(tx: Tx, input: z.infer<typeof moveLeftove
   if (from.status !== "completed") throw new Error("Leftover can be moved only after mixing is complete.");
   if (to.formulaId !== from.formulaId || to.bulkUnit !== from.bulkUnit) throw new Error("Pick a batch of the same formula.");
   if (to.status !== "in_progress" && to.status !== "completed") throw new Error("That batch is not mixing or complete.");
+  if (to.warehouseId !== from.warehouseId) throw new Error("Pick a batch on the same factory floor.");
   const quantity = new Big(data.quantity);
   if (quantity.lte(0)) throw new Error("Enter more than 0 kg.");
   const available = await packingAvailability(tx, from);
@@ -56,8 +57,8 @@ export async function moveLeftoverCore(tx: Tx, input: z.infer<typeof moveLeftove
   return {
     success: true as const, moveId: move.id, fromMixingRunId: from.id, toMixingRunId: to.id,
     activity: [
-      entry(actor, from, "leftover_moved", `Moved ${kg} leftover from batch ${from.batchId} to batch ${to.batchId}: ${data.reason}`),
-      entry(actor, to, "leftover_received", `Batch ${to.batchId} received ${kg} leftover from batch ${from.batchId}: ${data.reason}`),
+      entry(actor, from, "leftover_moved", `${actor.name} moved ${kg} leftover from batch ${from.batchId} to batch ${to.batchId}: ${data.reason}`),
+      entry(actor, to, "leftover_received", `Batch ${to.batchId} received ${kg} leftover from batch ${from.batchId}, moved by ${actor.name}: ${data.reason}`),
     ],
   };
 }
@@ -74,7 +75,7 @@ export async function undoLeftoverMoveCore(tx: Tx, input: z.infer<typeof undoLef
   if (!(await bulkUsed(tx, to.id)).eq(move.receiverUsedAtMove)) throw new Error(`Batch ${to.batchId} already packed after this move. Move the kg back instead.`);
   await tx.update(batchLeftoverMoves).set({ undoneAt: new Date(), undoneById: actor.id }).where(eq(batchLeftoverMoves.id, move.id));
   const kg = `${new Big(move.quantity).toString()} ${from.bulkUnit}`;
-  const description = `Undid moving ${kg} leftover from batch ${from.batchId} to batch ${to.batchId}`;
+  const description = `${actor.name} undid moving ${kg} leftover from batch ${from.batchId} to batch ${to.batchId}. It was moved because: ${move.reason}`;
   return {
     success: true as const, fromMixingRunId: from.id, toMixingRunId: to.id,
     activity: [entry(actor, from, "leftover_move_undone", description), entry(actor, to, "leftover_move_undone", description)],

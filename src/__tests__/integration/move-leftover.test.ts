@@ -81,6 +81,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("move leftover", () => {
     expect(await chemicalCosts(tx, b.id)).toEqual(["5520.00"]);
     expect(result.activity.map((entry) => [entry.entityId, entry.action])).toEqual([[f.run.id, "leftover_moved"], [b.id, "leftover_received"]]);
     expect(result.activity[0].description).toContain(reason);
+    expect(result.activity.every((entry) => entry.description.includes("Packing actor"))).toBe(true);
   }));
 
   it("can move into a batch that is still mixing", () => fixture(async (tx, f) => {
@@ -113,6 +114,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("move leftover", () => {
     const [otherFormula] = await tx.insert(formulas).values({ productId: f.product.id, name: randomUUID(), batchSize: "500", batchUnit: "kg" }).returning();
     const d = await secondBatch(tx, f, { formulaId: otherFormula.id });
     await expect(move({ toMixingRunId: d.id })).rejects.toThrow("Pick a batch of the same formula.");
+    const otherFloor = await secondBatch(tx, f, { warehouseId: f.target.id });
+    await expect(move({ toMixingRunId: otherFloor.id })).rejects.toThrow("Pick a batch on the same factory floor.");
     await tx.update(mixingRuns).set({ status: "in_progress" }).where(eq(mixingRuns.id, f.run.id));
     await expect(move({})).rejects.toThrow("Leftover can be moved only after mixing is complete.");
   }));
@@ -126,6 +129,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("move leftover", () => {
     const [row] = await tx.select().from(batchLeftoverMoves).where(eq(batchLeftoverMoves.id, first.moveId));
     expect([!!row.undoneAt, row.undoneById]).toEqual([true, f.actor.id]);
     expect(undone.activity.map((entry) => entry.action)).toEqual(["leftover_move_undone", "leftover_move_undone"]);
+    expect(undone.activity.every((entry) => entry.description.includes("Packing actor") && entry.description.includes(reason))).toBe(true);
     await expect(undoLeftoverMoveCore(tx, { moveId: first.moveId }, as(f))).rejects.toThrow("This move is already undone.");
 
     const second = await moveLeftoverCore(tx, { fromMixingRunId: f.run.id, toMixingRunId: b.id, quantity: "2", reason }, as(f));

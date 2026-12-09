@@ -1,8 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
-import { eq, and, gt, desc, asc } from "drizzle-orm";
+import { eq, and, gt, desc, asc, inArray as inList, or, sql as rawSql } from "drizzle-orm";
 import Big from "big.js";
 import { db, warehouses } from "@/db";
-import { mixingRuns } from "@/db/schemas/production-schema";
+import { batchLeftoverMoves, mixingRuns } from "@/db/schemas/production-schema";
 import { requireFactoryFloorViewMiddleware } from "@/lib/middlewares";
 import { leftoverTotals } from "@/lib/production/leftover-moves.server";
 import { chemicalReportCoverage } from "@/lib/inventory/chemical-report-coverage.server";
@@ -55,10 +55,17 @@ export const getFactoryFloorStockFn = createServerFn()
         actualBulkProduced: true,
         bulkUnit: true,
       },
+      // Completed output, plus batches holding leftover received from another batch,
+      // even while they are still mixing, so moved kg never drops out of floor stock.
       where: and(
         eq(mixingRuns.warehouseId, factoryFloor.id),
-        eq(mixingRuns.status, "completed"),
-        gt(mixingRuns.actualBulkProduced, "0"),
+        or(
+          and(eq(mixingRuns.status, "completed"), gt(mixingRuns.actualBulkProduced, "0")),
+          and(
+            inList(mixingRuns.status, ["completed", "in_progress"]),
+            rawSql`${mixingRuns.id} in (select ${batchLeftoverMoves.toMixingRunId} from ${batchLeftoverMoves} where ${batchLeftoverMoves.undoneAt} is null)`,
+          ),
+        ),
       ),
       with: {
         formula: { columns: { name: true } },

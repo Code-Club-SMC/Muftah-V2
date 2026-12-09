@@ -57,7 +57,7 @@ export const getBatchPackingContextFn = createServerFn()
       .from(batchLeftoverMoves).innerJoin(fromRun, eq(fromRun.id, batchLeftoverMoves.fromMixingRunId)).innerJoin(user, eq(user.id, batchLeftoverMoves.actorId))
       .where(and(eq(batchLeftoverMoves.toMixingRunId, run.id), isNull(batchLeftoverMoves.undoneAt))).orderBy(desc(batchLeftoverMoves.createdAt));
     const targets = canRecord ? await tx.select({ id: mixingRuns.id, batchId: mixingRuns.batchId, status: mixingRuns.status }).from(mixingRuns)
-      .where(and(eq(mixingRuns.formulaId, run.formulaId), ne(mixingRuns.id, run.id), or(eq(mixingRuns.status, "in_progress"), eq(mixingRuns.status, "completed"))))
+      .where(and(eq(mixingRuns.formulaId, run.formulaId), eq(mixingRuns.warehouseId, run.warehouseId), ne(mixingRuns.id, run.id), or(eq(mixingRuns.status, "in_progress"), eq(mixingRuns.status, "completed"))))
       .orderBy(desc(mixingRuns.createdAt)).limit(50) : [];
     return {
       leftover: { out: leftoverOut, in: leftoverIn, targets },
