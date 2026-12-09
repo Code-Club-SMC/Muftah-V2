@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { Suspense } from "react";
 import { GenericLoader } from "@/components/custom/generic-loader";
 import { PackagingAllocationsContainer } from "@/components/packaging/packaging-allocations-container";
+import { OpenFilmRolls } from "@/components/packaging/open-film-rolls";
 import { getPaginatedPackagingAllocationsFn } from "@/server-functions/manufacturing/packaging/get-paginated-packaging-allocations-fn";
 import { z } from "zod";
 
@@ -43,6 +44,9 @@ function RouteComponent() {
           </p>
         </header>
         <div className="flex-1 py-8 flex flex-col">
+          <div className="mb-6">
+            <OpenFilmRolls />
+          </div>
           <Suspense
             fallback={
               <GenericLoader

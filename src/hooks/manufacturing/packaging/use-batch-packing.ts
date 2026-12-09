@@ -28,6 +28,7 @@ export function useRefreshBatchPacking() {
           ["carton-availability"],
           ["packaging-allocations"],
           ["mixing-runs"],
+          ["film-rolls"],
           ["operator-mixing-runs"],
           ["operator-packaging"],
           ["production-runs"],
