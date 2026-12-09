@@ -1,9 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
-import { eq, and, gt, desc, asc } from "drizzle-orm";
-import Big from "big.js";
+import { eq, and, asc } from "drizzle-orm";
 import { db, warehouses } from "@/db";
-import { mixingRuns } from "@/db/schemas/production-schema";
 import { requireFactoryFloorViewMiddleware } from "@/lib/middlewares";
+import { unpackedBulk } from "@/lib/production/unpacked-bulk.server";
 import { chemicalReportCoverage } from "@/lib/inventory/chemical-report-coverage.server";
 
 export const getFactoryFloorStockFn = createServerFn()
@@ -47,56 +46,7 @@ export const getFactoryFloorStockFn = createServerFn()
       return null;
     }
 
-    const batches = await db.query.mixingRuns.findMany({
-      columns: {
-        id: true,
-        batchId: true,
-        actualBulkProduced: true,
-        bulkUnit: true,
-      },
-      where: and(
-        eq(mixingRuns.warehouseId, factoryFloor.id),
-        eq(mixingRuns.status, "completed"),
-        gt(mixingRuns.actualBulkProduced, "0"),
-      ),
-      with: {
-        formula: { columns: { name: true } },
-        packingReceipts: { columns: { lossBulk: true } },
-        packagingAllocations: {
-          columns: { status: true, allocatedBulkQuantity: true },
-        },
-      },
-      orderBy: [desc(mixingRuns.actualCompletionDate), desc(mixingRuns.id)],
-    });
-    const mixedBulk = batches.flatMap((batch) => {
-      // Match the reservation rule used when creating a packing job.
-      const reserved = batch.packagingAllocations
-        .filter((allocation) => allocation.status !== "cancelled")
-        .reduce(
-          (sum, allocation) => sum.plus(allocation.allocatedBulkQuantity),
-          new Big(0),
-        );
-      const loss = (batch.packingReceipts ?? []).reduce((total, receipt) => total.plus(receipt.lossBulk), new Big(0));
-      const remaining = new Big(batch.actualBulkProduced ?? 0).minus(reserved).minus(loss);
-      const available = remaining.gt(0) ? remaining : new Big(0);
-      const hasPendingPacking = batch.packagingAllocations.some(
-        (allocation) =>
-          allocation.status === "allocated" ||
-          allocation.status === "in_progress",
-      );
-      if (available.eq(0) && !hasPendingPacking) return [];
-      return [
-        {
-          id: batch.id,
-          batchId: batch.batchId,
-          formulaName: batch.formula.name,
-          bulkUnit: batch.bulkUnit,
-          producedQuantity: new Big(batch.actualBulkProduced ?? 0).toString(),
-          reservedQuantity: reserved.toString(),
-          availableQuantity: available.toString(),
-        },
-      ];
-    });
+    const mixedBulk = await unpackedBulk(db, factoryFloor.id);
 
     const { cartons } = await import("@/db/schemas/manufacturing-schema");
     const { inArray, sql } = await import("drizzle-orm");

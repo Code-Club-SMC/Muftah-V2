@@ -6,6 +6,7 @@ import { requireProductionWorkFailMiddleware } from "@/lib/middlewares";
 import { hasPermission } from "@/lib/rbac";
 import { eq } from "drizzle-orm";
 import { logActivityQuiet } from "@/lib/activity-logger.server";
+import { leftoverFor } from "@/lib/production/leftover-moves.server";
 
 export const failMixingRunFn = createServerFn()
   .middleware([requireProductionWorkFailMiddleware])
@@ -31,6 +32,10 @@ export const failMixingRunFn = createServerFn()
       });
       if (Number(run.actualBulkProduced ?? 0) > 0 || logs) {
         throw new Error("This mixing batch already has output. Complete it with a shortfall reason instead");
+      }
+      // Leftover received from another batch would be stuck on a failed batch.
+      if ((await leftoverFor(tx, run.id)).receivedQty.gt(0)) {
+        throw new Error("This batch received leftover from another batch. Undo that move first, or complete the batch.");
       }
 
       const [updated] = await tx

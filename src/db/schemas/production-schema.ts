@@ -1,7 +1,8 @@
 import { createId } from "@paralleldrive/cuid2";
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   decimal,
   index,
   integer,
@@ -205,6 +206,31 @@ export const mixingOutputCorrections = pgTable("mixing_output_corrections", {
   actorId: text("actor_id").notNull().references(() => user.id),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, t => ({ runIdx: index("mixing_output_corrections_run_idx").on(t.mixingRunId, t.createdAt) }));
+
+// Leftover bulk moved from one batch to another of the same formula, with its chemical cost.
+// receiverUsedAtMove is the receiving batch's bulk used at the move; undo needs it unchanged.
+export const batchLeftoverMoves = pgTable("batch_leftover_moves", {
+  id: text("id").primaryKey().$defaultFn(() => createId()),
+  fromMixingRunId: text("from_mixing_run_id").notNull().references(() => mixingRuns.id),
+  toMixingRunId: text("to_mixing_run_id").notNull().references(() => mixingRuns.id),
+  quantity: decimal("quantity", { precision: 12, scale: 3 }).notNull(),
+  chemicalCost: decimal("chemical_cost", { precision: 12, scale: 2 }).notNull(),
+  receiverUsedAtMove: decimal("receiver_used_at_move", { precision: 12, scale: 3 }).notNull(),
+  reason: text("reason").notNull(),
+  actorId: text("actor_id").notNull().references(() => user.id),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  undoneAt: timestamp("undone_at"),
+  undoneById: text("undone_by_id").references(() => user.id),
+}, t => ({
+  fromIdx: index("batch_leftover_moves_from_idx").on(t.fromMixingRunId, t.createdAt),
+  toIdx: index("batch_leftover_moves_to_idx").on(t.toMixingRunId, t.createdAt),
+  // Same rules the move enforces in code, kept by the database too.
+  differentBatches: check("batch_leftover_moves_different_batches", sql`${t.fromMixingRunId} <> ${t.toMixingRunId}`),
+  positiveQuantity: check("batch_leftover_moves_positive_quantity", sql`${t.quantity} > 0`),
+  costNotNegative: check("batch_leftover_moves_cost_not_negative", sql`${t.chemicalCost} >= 0`),
+  receiverUsedNotNegative: check("batch_leftover_moves_receiver_used_not_negative", sql`${t.receiverUsedAtMove} >= 0`),
+  undoneTogether: check("batch_leftover_moves_undone_together", sql`(${t.undoneAt} is null) = (${t.undoneById} is null)`),
+}));
 
 // ---------------------------------------------------------------------------
 // MIXING MATERIALS USED — Chemical consumption audit for mixing runs

@@ -66,7 +66,8 @@ describe("factory-floor mixed bulk", () => {
     expect(mocks.middleware).toHaveBeenCalledWith(["factory-floor-view"]);
     const where = mocks.batches.mock.calls[0][0].where;
     const generated = new PgDialect().sqlToQuery(where);
-    expect(generated.params).toEqual(["north", "completed", "0"]);
+    expect(generated.params).toEqual(["north", "completed", "0", "completed", "in_progress"]);
+    expect(generated.sql).toContain('from "batch_leftover_moves" where "undone_at" is null');
     expect(generated.sql).toContain('"mixing_runs"."warehouse_id"');
     expect(result.mixedBulk).toEqual([
       {
@@ -126,6 +127,21 @@ describe("factory-floor mixed bulk", () => {
         availableQuantity: "0",
       }),
     ]);
+  });
+
+  it("shows leftover received by a batch that is still mixing and takes moved kg from the giver", async () => {
+    mocks.batches.mockResolvedValue([
+      { ...batch, bulkUnit: "kg" },
+      { ...batch, id: "run-2", batchId: "A0002", actualBulkProduced: null, bulkUnit: "kg" },
+    ]);
+    const query: any = { from: () => query, where: () => query, groupBy: vi.fn() };
+    query.groupBy
+      .mockResolvedValue([])
+      .mockResolvedValueOnce([{ runId: "run-2", qty: "2.000", cost: "20.00" }])
+      .mockResolvedValueOnce([{ runId: "run-1", qty: "2.000", cost: "20.00" }]);
+    mocks.select.mockReturnValue(query);
+    const rows = (await invoke()).mixedBulk;
+    expect(rows.map((row: { id: string; availableQuantity: string }) => [row.id, row.availableQuantity])).toEqual([["run-1", "78"], ["run-2", "2"]]);
   });
 
   it("skips batch reads when no active factory floor exists", async () => {

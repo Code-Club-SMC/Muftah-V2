@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   request: vi.fn(),
   lots: vi.fn(),
   edit: vi.fn(),
+  move: vi.fn(),
+  undo: vi.fn(),
 }));
 vi.mock("@/hooks/stock/use-material-lots", () => ({
   useMaterialLots: (_warehouseId: string, _type: string, ids: string[]) => ({
@@ -34,6 +36,7 @@ vi.mock(
   () => ({ recordBatchPackingFn: mocks.record }),
 );
 vi.mock("@/server-functions/manufacturing/mixing/edit-batch-produced-fn", () => ({ editBatchProducedFn: mocks.edit }));
+vi.mock("@/server-functions/manufacturing/packaging/move-leftover-fn", () => ({ moveLeftoverFn: mocks.move, undoLeftoverMoveFn: mocks.undo }));
 vi.mock("@/hooks/use-viewer-access", () => ({
   useViewerAccess: () => ({
     data: { user: { id: "operator-1" } },
@@ -59,6 +62,7 @@ const format = (
 });
 function context() {
   return {
+    leftover: { out: [], in: [], targets: [{ id: "batch-2", batchId: "A0124", status: "completed" }] },
     batch: {
       id: "batch-1",
       batchId: "A0123",
@@ -143,8 +147,59 @@ describe("batch packing operator form", () => {
     mocks.request.mockResolvedValue({ status: "not_found" });
     mocks.lots.mockReturnValue(oneLotEach());
     mocks.edit.mockResolvedValue({ success: true, mixingRunId: "batch-1", produced: "505.000" });
+    mocks.move.mockResolvedValue({ success: true, moveId: "move-1", fromMixingRunId: "batch-1", toMixingRunId: "batch-2" });
+    mocks.undo.mockResolvedValue({ success: true, fromMixingRunId: "batch-1", toMixingRunId: "batch-2" });
   });
   afterEach(cleanup);
+
+  it("moves leftover to another batch with a reason", async () => {
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: "Move leftover to another batch" }));
+    const save = screen.getByRole("button", { name: "Move leftover" }) as HTMLButtonElement;
+    fireEvent.change(screen.getByLabelText("Move to batch"), { target: { value: "batch-2" } });
+    count("Leftover to move (kg)", "500.001");
+    expect(screen.getByText("Only 500 kg is left to pack.")).toBeTruthy();
+    count("Leftover to move (kg)", "2");
+    expect(save.disabled).toBe(true);
+    count("Why is the leftover moving?", "No 2 kg pack size");
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    await waitFor(() => expect(mocks.move).toHaveBeenCalledWith({ data: { fromMixingRunId: "batch-1", toMixingRunId: "batch-2", quantity: "2", reason: "No 2 kg pack size" } }));
+  });
+
+  it("lists moves out with undo, and moves in", async () => {
+    mocks.context.mockResolvedValue({
+      ...context(),
+      leftover: {
+        targets: [],
+        out: [
+          { id: "move-2", toBatchId: "A0124", quantity: "2.000", reason: "No 2 kg pack size", by: "Ali", undoneBy: null, canUndo: true },
+          { id: "move-1", toBatchId: "A0125", quantity: "1.500", reason: "Spare", by: "Ali", undoneBy: "Sara", canUndo: false },
+        ],
+        in: [{ id: "move-0", fromBatchId: "A0122", quantity: "3.000", reason: "No 3 kg pack", by: "Ali" }],
+      },
+    });
+    mount();
+    expect(await screen.findByText("Moved 2 kg to Batch A0124 by Ali: No 2 kg pack size")).toBeTruthy();
+    expect(screen.getByText("Moved 1.5 kg to Batch A0125 by Ali: Spare")).toBeTruthy();
+    expect(screen.getByText("Undone by Sara")).toBeTruthy();
+    expect(screen.getByText("Received 3 kg from Batch A0122 by Ali: No 3 kg pack")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Undo move to Batch A0125" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Undo move to Batch A0124" }));
+    await waitFor(() => expect(mocks.undo).toHaveBeenCalledWith({ data: { moveId: "move-2" } }));
+  });
+
+  it("does not offer moving or undo to a read-only viewer", async () => {
+    mocks.context.mockResolvedValue({
+      ...context(),
+      batch: { ...context().batch, canRecord: false },
+      leftover: { targets: [], in: [], out: [{ id: "move-2", toBatchId: "A0124", quantity: "2.000", reason: "x", by: "Ali", undoneBy: null, canUndo: true }] },
+    });
+    mount();
+    await screen.findByText("Viewing packing records");
+    expect(screen.queryByRole("button", { name: "Move leftover to another batch" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Undo move to Batch A0124" })).toBeNull();
+  });
 
   it("shows saved receipt totals and each format's per-pack cost", async () => {
     mocks.context.mockResolvedValue({

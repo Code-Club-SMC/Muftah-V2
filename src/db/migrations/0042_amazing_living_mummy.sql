@@ -1,0 +1,5 @@
+ALTER TABLE "batch_leftover_moves" ADD CONSTRAINT "batch_leftover_moves_different_batches" CHECK ("batch_leftover_moves"."from_mixing_run_id" <> "batch_leftover_moves"."to_mixing_run_id");--> statement-breakpoint
+ALTER TABLE "batch_leftover_moves" ADD CONSTRAINT "batch_leftover_moves_positive_quantity" CHECK ("batch_leftover_moves"."quantity" > 0);--> statement-breakpoint
+ALTER TABLE "batch_leftover_moves" ADD CONSTRAINT "batch_leftover_moves_cost_not_negative" CHECK ("batch_leftover_moves"."chemical_cost" >= 0);--> statement-breakpoint
+ALTER TABLE "batch_leftover_moves" ADD CONSTRAINT "batch_leftover_moves_receiver_used_not_negative" CHECK ("batch_leftover_moves"."receiver_used_at_move" >= 0);--> statement-breakpoint
+ALTER TABLE "batch_leftover_moves" ADD CONSTRAINT "batch_leftover_moves_undone_together" CHECK (("batch_leftover_moves"."undone_at" is null) = ("batch_leftover_moves"."undone_by_id" is null));

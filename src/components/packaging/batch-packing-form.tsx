@@ -44,6 +44,7 @@ import { FormatMaterials, type FormatMaterialItem } from "./format-materials";
 import { BatchProducedEditor } from "./batch-produced-editor";
 import { PackingFormatRow } from "./packing-format-row";
 import { formatPKRPrecise } from "@/lib/currency-format";
+import { LeftoverMoves } from "./leftover-moves";
 import {
   emptyPackingLine,
   newPackingDraft,
@@ -486,6 +487,7 @@ export function BatchPackingEditor({
           </dd>
         </div>
       </dl>
+      <LeftoverMoves batch={batch} leftover={data.leftover} locked={locked} />
 
       {saved && (
         <Alert>

@@ -1,13 +1,14 @@
 import { createServerFn } from "@tanstack/react-start";
-import Big from "big.js";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, or } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { db } from "@/db";
-import { batchPackingReceipts, formulas, mixingOutputCorrections, mixingRuns, packagingAllocations, packingFilmRolls } from "@/db/schemas/production-schema";
+import { batchLeftoverMoves, batchPackingReceipts, formulas, mixingOutputCorrections, mixingRuns, packagingAllocations, packingFilmRolls } from "@/db/schemas/production-schema";
 import { user } from "@/db/schemas/auth-schema";
 import { packagingMaterials, recipePackaging, recipes } from "@/db/schemas/inventory-schema";
 import { requireAuthMiddleware } from "@/lib/middlewares";
-import { authorizePacking, packingAvailability } from "./batch-packing-core.server";
+import { authorizePacking, bulkUsed, packingAvailability } from "./batch-packing-core.server";
+import { undoableMoves } from "./move-leftover-core.server";
 import { hasPermission } from "@/lib/rbac";
 import { summarizePackingCosts } from "@/lib/production/cost-summary";
 
@@ -41,14 +42,30 @@ export const getBatchPackingContextFn = createServerFn()
     const changes = await tx.select({ previous: mixingOutputCorrections.previousQuantity, next: mixingOutputCorrections.newQuantity, reason: mixingOutputCorrections.reason, by: user.name, at: mixingOutputCorrections.createdAt })
       .from(mixingOutputCorrections).innerJoin(user, eq(user.id, mixingOutputCorrections.actorId))
       .where(eq(mixingOutputCorrections.mixingRunId, run.id)).orderBy(desc(mixingOutputCorrections.createdAt)).limit(5);
+    const toRun = alias(mixingRuns, "to_run");
+    const fromRun = alias(mixingRuns, "from_run");
+    const undoneBy = alias(user, "undone_by");
+    const outRows = await tx.select({ move: batchLeftoverMoves, toBatchId: toRun.batchId, by: user.name, undoneBy: undoneBy.name })
+      .from(batchLeftoverMoves).innerJoin(toRun, eq(toRun.id, batchLeftoverMoves.toMixingRunId)).innerJoin(user, eq(user.id, batchLeftoverMoves.actorId)).leftJoin(undoneBy, eq(undoneBy.id, batchLeftoverMoves.undoneById))
+      .where(eq(batchLeftoverMoves.fromMixingRunId, run.id)).orderBy(desc(batchLeftoverMoves.createdAt));
+    // Same rule as undo: the receiver has packed and moved nothing since the move.
+    const undoable = canRecord ? await undoableMoves(tx, outRows.map((row) => row.move)) : new Set<string>();
+    const leftoverOut = outRows.map((row) => ({ id: row.move.id, toBatchId: row.toBatchId, quantity: row.move.quantity, reason: row.move.reason, by: row.by, undoneBy: row.undoneBy, canUndo: undoable.has(row.move.id) }));
+    const leftoverIn = await tx.select({ id: batchLeftoverMoves.id, fromBatchId: fromRun.batchId, quantity: batchLeftoverMoves.quantity, reason: batchLeftoverMoves.reason, by: user.name })
+      .from(batchLeftoverMoves).innerJoin(fromRun, eq(fromRun.id, batchLeftoverMoves.fromMixingRunId)).innerJoin(user, eq(user.id, batchLeftoverMoves.actorId))
+      .where(and(eq(batchLeftoverMoves.toMixingRunId, run.id), isNull(batchLeftoverMoves.undoneAt))).orderBy(desc(batchLeftoverMoves.createdAt));
+    const targets = canRecord ? await tx.select({ id: mixingRuns.id, batchId: mixingRuns.batchId, status: mixingRuns.status }).from(mixingRuns)
+      .where(and(eq(mixingRuns.formulaId, run.formulaId), eq(mixingRuns.warehouseId, run.warehouseId), ne(mixingRuns.id, run.id), or(eq(mixingRuns.status, "in_progress"), eq(mixingRuns.status, "completed"))))
+      .orderBy(desc(mixingRuns.createdAt)).limit(50) : [];
     return {
+      leftover: { out: leftoverOut, in: leftoverIn, targets },
       warehouseId: run.warehouseId,
       formatMaterials: formats.map(format => ({ formatId: format.id, containerPackagingId: format.containerPackagingId, cartonPackagingId: format.cartonPackagingId })),
       extras: extras.map(row => ({ recipeId: row.recipeId, packagingMaterialId: row.packagingMaterialId, quantityPerContainer: row.quantityPerContainer, usageBasis: row.usageBasis })),
       materials,
       batch: { id: run.id, batchId: run.batchId, formulaName: formula.name, bulkUnit: run.bulkUnit, producedBulk: run.actualBulkProduced ?? "0.000", availableBulk: available.toFixed(3), canRecord,
         targetBulk: run.targetBulkQuantity,
-        packedBulk: new Big(run.actualBulkProduced ?? 0).minus(available).toFixed(3),
+        packedBulk: (await bulkUsed(tx, run.id)).toFixed(3),
         hasShortfallReason: !!run.shortfallReasonCode,
       },
       producedChanges: changes,

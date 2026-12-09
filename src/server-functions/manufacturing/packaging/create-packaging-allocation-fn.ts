@@ -9,7 +9,7 @@ import { hasPermission } from "@/lib/rbac";
 import { and, eq, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { createId } from "@paralleldrive/cuid2";
-import { packingAvailability } from "./batch-packing-core.server";
+import { chemicalShare, packingAvailability } from "./batch-packing-core.server";
 import { getPackagingTarget } from "@/lib/production/packaging-quantity";
 
 const createPackagingAllocationSchema = z.object({
@@ -86,11 +86,9 @@ export const createPackagingAllocationFn = createServerFn()
         );
       }
 
-      // Calculate chemical cost for this allocation
-      const totalChemicalCost = Number(mixingRun.totalChemicalCost) || 0;
-      const allocatedChemicalCost = actualBulkProduced > 0 
-        ? (data.allocatedBulkQuantity / actualBulkProduced) * totalChemicalCost 
-        : 0;
+      // Same cumulative split as packing: includes leftover received from other batches,
+      // so the batch cost still adds up after this job and later packings.
+      const allocatedChemicalCost = await chemicalShare(tx, mixingRun, new Big(data.allocatedBulkQuantity.toFixed(3)));
 
       // Calculate targets
       // Convert fillAmount to liters or kg if necessary based on fillUnit vs bulkUnit
