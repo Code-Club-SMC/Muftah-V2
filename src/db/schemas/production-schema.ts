@@ -672,10 +672,37 @@ export const packingMaterialUse = pgTable("packing_material_use", {
 
 // Each film roll put on the machine for one packing entry. Weight is typed by hand.
 // A finished roll's leftover is loss. An unfinished roll has no loss.
+// Every physical film roll put on the packing machine. It leaves stock whole when put on, oldest stock first
+// (lotId is the oldest lot it came from). One open roll per film per factory floor; it carries from packing
+// to packing until finished. Each packing is charged its film at costPerKg; the packing that finishes the roll
+// takes the rest of totalCost, so the roll's cost is charged exactly once.
+export const filmRolls = pgTable("film_rolls", {
+  id: text("id").primaryKey().$defaultFn(() => createId()),
+  warehouseId: text("warehouse_id").notNull().references(() => warehouses.id),
+  materialId: text("material_id").notNull().references(() => packagingMaterials.id),
+  lotId: text("lot_id").notNull().references(() => materialLots.id),
+  weightKg: decimal("weight_kg", { precision: 12, scale: 3 }).notNull(),
+  remainingKg: decimal("remaining_kg", { precision: 12, scale: 3 }).notNull(),
+  costPerKg: decimal("cost_per_kg", { precision: 12, scale: 4 }).notNull(),
+  totalCost: decimal("total_cost", { precision: 12, scale: 2 }).notNull(),
+  costCharged: decimal("cost_charged", { precision: 12, scale: 2 }).notNull().default("0"),
+  status: text("status").notNull().default("open"),
+  openedReceiptId: text("opened_receipt_id").notNull().references(() => batchPackingReceipts.id),
+  finishedReceiptId: text("finished_receipt_id").references(() => batchPackingReceipts.id),
+  openedAt: timestamp("opened_at").notNull().defaultNow(),
+  finishedAt: timestamp("finished_at"),
+}, t => ({
+  oneOpen: uniqueIndex("film_rolls_one_open_idx").on(t.warehouseId, t.materialId).where(sql`${t.status} = 'open'`),
+  status: check("film_rolls_status_check", sql`${t.status} IN ('open', 'finished')`),
+  amounts: check("film_rolls_amounts_check", sql`${t.remainingKg} >= 0 AND ${t.remainingKg} <= ${t.weightKg} AND ${t.costCharged} <= ${t.totalCost}`),
+}));
+
 export const packingFilmRolls = pgTable("packing_film_rolls", {
   id: text("id").primaryKey().$defaultFn(() => createId()),
   receiptId: text("receipt_id").notNull().references(() => batchPackingReceipts.id),
   materialId: text("material_id").notNull().references(() => packagingMaterials.id),
+  // The physical roll. Null on lines saved before rolls carried between packings.
+  filmRollId: text("film_roll_id").references(() => filmRolls.id),
   position: integer("position").notNull(),
   weightKg: decimal("weight_kg", { precision: 12, scale: 3 }).notNull(),
   packs: integer("packs").notNull(),
