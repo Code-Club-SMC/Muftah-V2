@@ -1,8 +1,9 @@
 import { createServerFn } from "@tanstack/react-start";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, or } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import { db } from "@/db";
-import { batchPackingReceipts, formulas, mixingOutputCorrections, mixingRuns, packagingAllocations, packingFilmRolls } from "@/db/schemas/production-schema";
+import { batchLeftoverMoves, batchPackingReceipts, formulas, mixingOutputCorrections, mixingRuns, packagingAllocations, packingFilmRolls } from "@/db/schemas/production-schema";
 import { user } from "@/db/schemas/auth-schema";
 import { packagingMaterials, recipePackaging, recipes } from "@/db/schemas/inventory-schema";
 import { requireAuthMiddleware } from "@/lib/middlewares";
@@ -40,7 +41,26 @@ export const getBatchPackingContextFn = createServerFn()
     const changes = await tx.select({ previous: mixingOutputCorrections.previousQuantity, next: mixingOutputCorrections.newQuantity, reason: mixingOutputCorrections.reason, by: user.name, at: mixingOutputCorrections.createdAt })
       .from(mixingOutputCorrections).innerJoin(user, eq(user.id, mixingOutputCorrections.actorId))
       .where(eq(mixingOutputCorrections.mixingRunId, run.id)).orderBy(desc(mixingOutputCorrections.createdAt)).limit(5);
+    const toRun = alias(mixingRuns, "to_run");
+    const fromRun = alias(mixingRuns, "from_run");
+    const undoneBy = alias(user, "undone_by");
+    const outRows = await tx.select({ id: batchLeftoverMoves.id, toId: batchLeftoverMoves.toMixingRunId, toBatchId: toRun.batchId, quantity: batchLeftoverMoves.quantity, reason: batchLeftoverMoves.reason, by: user.name, undoneBy: undoneBy.name, undoneAt: batchLeftoverMoves.undoneAt, receiverUsedAtMove: batchLeftoverMoves.receiverUsedAtMove })
+      .from(batchLeftoverMoves).innerJoin(toRun, eq(toRun.id, batchLeftoverMoves.toMixingRunId)).innerJoin(user, eq(user.id, batchLeftoverMoves.actorId)).leftJoin(undoneBy, eq(undoneBy.id, batchLeftoverMoves.undoneById))
+      .where(eq(batchLeftoverMoves.fromMixingRunId, run.id)).orderBy(desc(batchLeftoverMoves.createdAt));
+    const leftoverOut = [];
+    for (const row of outRows) {
+      // Same rule as undo: the receiver has packed and moved nothing since the move.
+      const canUndo = canRecord && !row.undoneAt && (await bulkUsed(tx, row.toId)).eq(row.receiverUsedAtMove);
+      leftoverOut.push({ id: row.id, toBatchId: row.toBatchId, quantity: row.quantity, reason: row.reason, by: row.by, undoneBy: row.undoneBy, canUndo });
+    }
+    const leftoverIn = await tx.select({ id: batchLeftoverMoves.id, fromBatchId: fromRun.batchId, quantity: batchLeftoverMoves.quantity, reason: batchLeftoverMoves.reason, by: user.name })
+      .from(batchLeftoverMoves).innerJoin(fromRun, eq(fromRun.id, batchLeftoverMoves.fromMixingRunId)).innerJoin(user, eq(user.id, batchLeftoverMoves.actorId))
+      .where(and(eq(batchLeftoverMoves.toMixingRunId, run.id), isNull(batchLeftoverMoves.undoneAt))).orderBy(desc(batchLeftoverMoves.createdAt));
+    const targets = canRecord ? await tx.select({ id: mixingRuns.id, batchId: mixingRuns.batchId, status: mixingRuns.status }).from(mixingRuns)
+      .where(and(eq(mixingRuns.formulaId, run.formulaId), ne(mixingRuns.id, run.id), or(eq(mixingRuns.status, "in_progress"), eq(mixingRuns.status, "completed"))))
+      .orderBy(desc(mixingRuns.createdAt)).limit(50) : [];
     return {
+      leftover: { out: leftoverOut, in: leftoverIn, targets },
       warehouseId: run.warehouseId,
       formatMaterials: formats.map(format => ({ formatId: format.id, containerPackagingId: format.containerPackagingId, cartonPackagingId: format.cartonPackagingId })),
       extras: extras.map(row => ({ recipeId: row.recipeId, packagingMaterialId: row.packagingMaterialId, quantityPerContainer: row.quantityPerContainer, usageBasis: row.usageBasis })),

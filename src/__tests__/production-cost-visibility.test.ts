@@ -97,15 +97,18 @@ describe("production cost visibility at the server boundary", () => {
     };
     mocks.transaction.mockImplementation(async (fn) =>
       fn({
-        select: () => ({
+        // Like the real query, a select with fields returns only those fields.
+        select: (fields?: Record<string, unknown>) => ({
           from: (table: Parameters<typeof getTableName>[0]) => {
+            const rows = (tables[getTableName(table)] ?? []) as Record<string, unknown>[];
             const query = Promise.resolve(
-              tables[getTableName(table)] ?? [],
+              fields ? rows.map((row) => Object.fromEntries(Object.keys(fields).map((key) => [key, row[key]]))) : rows,
             ) as any;
             query.where = () => query;
             query.for = () => query;
             query.orderBy = () => query;
             query.innerJoin = () => query;
+            query.leftJoin = () => query;
             query.limit = () => query;
             query.groupBy = () => query;
             return query;
