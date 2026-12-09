@@ -41,6 +41,7 @@ import { packagingUnit } from "@/lib/inventory/material-units";
 import { POWDER_LOSS_REASONS, checkReason, type PACKING_REASONS } from "@/lib/production/material-use";
 import { materialUseErrors, stockOutFor, type MaterialUseDraft } from "./material-use-row";
 import { FormatMaterials, type FormatMaterialItem } from "./format-materials";
+import { newRollLots } from "./film-rolls-editor";
 import { BatchProducedEditor } from "./batch-produced-editor";
 import { PackingFormatRow } from "./packing-format-row";
 import { formatPKRPrecise } from "@/lib/currency-format";
@@ -51,6 +52,7 @@ import {
   packingDraftSchema,
   packingLineInput,
   rollsInput,
+  effectiveRolls,
   type PackingDraft,
 } from "./packing-draft";
 
@@ -270,6 +272,11 @@ export function BatchPackingEditor({
         .toISOString()
         .slice(0, 16)
     : "";
+  // The film's roll already on the machine, continued as roll 1.
+  const openRollFor = (materialId: string) => {
+    const roll = data.openRolls.find((item) => item.materialId === materialId);
+    return roll ? { id: roll.id, remainingKg: roll.remainingKg, batchId: roll.batchId } : null;
+  };
   const needed = [...needs].map(([materialId, need]) => {
     const material = data.materials.find((item) => item.id === materialId);
     const measuredInKg = !!material?.measuredInKg;
@@ -283,7 +290,8 @@ export function BatchPackingEditor({
       unit: packagingUnit(material),
       required,
       use,
-      used: stockOutFor({ name: material?.name ?? "Packaging material", measuredInKg, needed: required, gramsPerShopper: material?.weightPerPack ?? null, value: use }),
+      openRoll: openRollFor(materialId),
+      used: stockOutFor({ name: material?.name ?? "Packaging material", measuredInKg, needed: required, gramsPerShopper: material?.weightPerPack ?? null, value: use, openRoll: openRollFor(materialId) }),
       picks: draft.lotPicks[materialId] ?? [],
       lots: lots.data?.[materialId] ?? [],
     };
@@ -307,8 +315,8 @@ export function BatchPackingEditor({
     const use = draft.materialUse[materialId];
     return {
       materialId, name, unit: packagingUnit(material), measuredInKg, gramsPerShopper: material?.weightPerPack ?? null,
-      needed: neededAmount, inUse: needs.has(materialId), counted, use,
-      stockOut: stockOutFor({ name, measuredInKg, needed: neededAmount, gramsPerShopper: material?.weightPerPack ?? null, value: use }),
+      needed: neededAmount, inUse: needs.has(materialId), counted, use, openRoll: openRollFor(materialId),
+      stockOut: stockOutFor({ name, measuredInKg, needed: neededAmount, gramsPerShopper: material?.weightPerPack ?? null, value: use, openRoll: openRollFor(materialId) }),
       picks: draft.lotPicks[materialId] ?? [], lots: lots.data?.[materialId] ?? [],
     };
   };
@@ -332,8 +340,11 @@ export function BatchPackingEditor({
     (needed.length === 0 || !!lots.data) &&
     needed.every(
       (item) =>
-        materialUseErrors({ name: item.name, measuredInKg: item.measuredInKg, needed: item.required, gramsPerShopper: item.gramsPerShopper, value: item.use }).length === 0 &&
-        lotPicksValid(item.used, item.picks, item.lots, item.name, item.unit, true),
+        materialUseErrors({ name: item.name, measuredInKg: item.measuredInKg, needed: item.required, gramsPerShopper: item.gramsPerShopper, value: item.use, openRoll: item.openRoll }).length === 0 &&
+        (item.measuredInKg
+          // Film: every new roll must come out of stock whole.
+          ? effectiveRolls(item.use?.rolls ?? [], item.openRoll).every((roll) => !!roll.carriedRollId || !!newRollLots(item.lots, roll.weightKg))
+          : lotPicksValid(item.used, item.picks, item.lots, item.name, item.unit, true)),
     );
   const valid =
     dateValid &&
@@ -360,9 +371,9 @@ export function BatchPackingEditor({
       lossNote: draft.lossNote.trim() || undefined,
       lotPicks: needed.map((item) => ({
         materialId: item.materialId,
-        picks: item.picks.filter((pick) => pick.quantity !== ""),
+        picks: item.measuredInKg ? [] : item.picks.filter((pick) => pick.quantity !== ""),
         ...(item.measuredInKg
-          ? { rolls: rollsInput(item.use?.rolls ?? []) }
+          ? { rolls: rollsInput(effectiveRolls(item.use?.rolls ?? [], item.openRoll)) }
           : { taken: item.use?.taken.trim() ?? "" }),
         ...(item.use?.reason
           ? { reason: item.use.reason as (typeof PACKING_REASONS)[number]["code"] }

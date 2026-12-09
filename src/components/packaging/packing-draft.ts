@@ -12,15 +12,27 @@ const lineSchema = z.object({
   varianceReason: z.string(),
 });
 
-const filmRollDraftSchema = z.object({ weightKg: z.string(), finished: z.boolean(), packs: z.string() });
+// carriedRollId is set on roll 1 when it is the roll already on the machine ("" for a new roll).
+const filmRollDraftSchema = z.object({ weightKg: z.string(), finished: z.boolean(), packs: z.string(), carriedRollId: z.string().default("") });
 export type FilmRollDraft = z.infer<typeof filmRollDraftSchema>;
-export const emptyFilmRoll = (): FilmRollDraft => ({ weightKg: "", finished: false, packs: "" });
+export type OpenRoll = { id: string; remainingKg: string; batchId: string };
+export const emptyFilmRoll = (): FilmRollDraft => ({ weightKg: "", finished: false, packs: "", carriedRollId: "" });
+export const carriedFilmRoll = (roll: { id: string; remainingKg: string }): FilmRollDraft => ({ weightKg: roll.remainingKg, finished: false, packs: "", carriedRollId: roll.id });
+
+// The rolls as the operator sees them: the open roll is always roll 1, with its kg left (never typed).
+// A saved draft made for another roll (or none) starts again from the roll now on the machine.
+export function effectiveRolls(saved: FilmRollDraft[], openRoll: { id: string; remainingKg: string } | null) {
+  const stale = saved.length > 0 && (saved[0].carriedRollId || "") !== (openRoll?.id ?? "");
+  if (!saved.length || stale) return [openRoll ? carriedFilmRoll(openRoll) : emptyFilmRoll()];
+  return saved.map((roll, at) => (at === 0 && openRoll ? { ...roll, weightKg: openRoll.remainingKg } : roll));
+}
 
 // Typed rolls as the server reads them. Packs are kept only when they are a whole number.
 export function rollsInput(rolls: FilmRollDraft[]): FilmRollInput[] {
   return rolls.map((roll) => ({
     weightKg: roll.weightKg.trim(),
     finished: roll.finished,
+    ...(roll.carriedRollId ? { carriedRollId: roll.carriedRollId } : {}),
     ...(/^\d+$/.test(roll.packs.trim()) && Number.isSafeInteger(Number(roll.packs)) ? { packs: Number(roll.packs) } : {}),
   }));
 }

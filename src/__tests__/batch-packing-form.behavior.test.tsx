@@ -76,6 +76,7 @@ function context() {
       hasShortfallReason: false,
     },
     producedChanges: [],
+    openRolls: [] as { id: string; materialId: string; weightKg: string; remainingKg: string; batchId: string; openedAt: string }[],
     formats: [
       format("100", "Rs.100", "250", 40),
       format("200", "Rs.200", "500", 20),
@@ -538,7 +539,29 @@ describe("batch packing operator form", () => {
     fireEvent.change(within(card).getByLabelText("Film roll 1 weight (kg)"), { target: { value: "1" } });
     count("Rs.300: Loose packs", "100");
     expect(within(card).getByText("Needs 0.500 kg")).toBeTruthy();
-    expect(within(card).getByText("From stock 0.500 kg · Loss 0.000 kg")).toBeTruthy();
+    expect(within(card).getByText("New stock 1.000 kg · Loss 0.000 kg")).toBeTruthy();
+    // Film has no lot picker: a new roll leaves stock whole, oldest stock first.
+    expect(within(card).queryByLabelText(/^Lot /)).toBeNull();
+  });
+
+  it("continues the roll on the machine and sends it as roll 1, with no film lot picks", async () => {
+    mocks.context.mockResolvedValue({
+      ...context(),
+      formats: [format("300", "Rs.300", "1000", 0)],
+      materials: [{ id: "pouch", name: "Film", measuredInKg: true, weightPerPack: "5.000" }, { id: "carton", name: "Carton", measuredInKg: false, weightPerPack: null }],
+      openRolls: [{ id: "r1", materialId: "pouch", weightKg: "30.000", remainingKg: "25.000", batchId: "A0006", openedAt: "2026-12-08T06:00:00Z" }],
+    });
+    mount();
+    await add("300");
+    const card = screen.getByRole("region", { name: "Packing format Rs.300" });
+    expect(within(card).getByText("On the machine · 25 kg left · from A0006")).toBeTruthy();
+    count("Rs.300: Loose packs", "100");
+    fireEvent.click(screen.getByRole("button", { name: "Review packing" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm & add to finished goods" }));
+    await screen.findByText("Packing saved");
+    expect(mocks.record.mock.calls[0][0].data.lotPicks).toEqual([
+      { materialId: "pouch", picks: [], rolls: [{ weightKg: "25.000", finished: false, carriedRollId: "r1" }] },
+    ]);
   });
 
   it("changes batch produced above target with a reason", async () => {

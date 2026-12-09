@@ -3,20 +3,20 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { PACKING_REASONS, checkTakenPieces, piecesUse } from "@/lib/production/material-use";
 import { filmRollUse } from "@/lib/production/film-rolls";
-import { rollsInput, type FilmRollDraft } from "./packing-draft";
+import { effectiveRolls, rollsInput, type FilmRollDraft } from "./packing-draft";
 
 export type MaterialUseDraft = { taken: string; reason: string; note: string; rolls: FilmRollDraft[] };
 export const emptyMaterialUse = (): MaterialUseDraft => ({ taken: "", reason: "", note: "", rolls: [] });
-type RowInput = { name: string; measuredInKg: boolean; needed: string; gramsPerShopper: string | null; value: MaterialUseDraft | undefined };
+type RowInput = { name: string; measuredInKg: boolean; needed: string; gramsPerShopper: string | null; value: MaterialUseDraft | undefined; openRoll?: { id: string; remainingKg: string } | null };
 
 const count = (value: number) => value.toLocaleString("en-US");
 
 function filmFor(input: RowInput) {
-  return filmRollUse({ name: input.name, rolls: rollsInput(input.value?.rolls ?? []), totalPacks: Number(input.needed), gramsPerPack: input.gramsPerShopper });
+  return filmRollUse({ name: input.name, rolls: rollsInput(effectiveRolls(input.value?.rolls ?? [], input.openRoll ?? null)), totalPacks: Number(input.needed), gramsPerPack: input.gramsPerShopper });
 }
 
-// What the lot picks must add up to: the film the rolls gave, or the larger of taken and needed.
-// Blank until the operator has typed enough to know.
+// What leaves stock: for film, the new rolls put on (whole); for counted packaging, the larger of taken
+// and needed, which the lot picks must add up to. Blank until the operator has typed enough to know.
 export function stockOutFor(input: RowInput) {
   try {
     if (input.measuredInKg) return new Big(filmFor(input).newStockKg).toString();

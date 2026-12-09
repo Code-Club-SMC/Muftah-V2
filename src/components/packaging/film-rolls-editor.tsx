@@ -1,23 +1,39 @@
+import Big from "big.js";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { MAX_FILM_ROLLS, filmRollUse } from "@/lib/production/film-rolls";
+import { lotDateLabel, type LotBalance } from "@/lib/inventory/material-lots";
+import { rollLotPicks } from "@/lib/production/film-roll-lot";
 import { packsWeightKg } from "./material-use-row";
-import { emptyFilmRoll, rollsInput, type FilmRollDraft } from "./packing-draft";
+import { effectiveRolls, emptyFilmRoll, rollsInput, type FilmRollDraft, type OpenRoll } from "./packing-draft";
 
 const count = (value: number) => value.toLocaleString("en-US");
 
-type Props = { name: string; rolls: FilmRollDraft[]; totalPacks: number; gramsPerPack: string | null; disabled: boolean; onChange: (rolls: FilmRollDraft[]) => void };
+type Props = {
+  name: string; rolls: FilmRollDraft[]; totalPacks: number; gramsPerPack: string | null; disabled: boolean;
+  onChange: (rolls: FilmRollDraft[]) => void;
+  // The roll already on the machine for this film, continued as roll 1. Null when none.
+  openRoll: OpenRoll | null;
+  // Stock lots of this film, oldest first: a new roll is taken from them whole.
+  lots: LotBalance[];
+};
+
+// Where a new roll's kg come from, oldest stock first. Null when stock is short.
+export function newRollLots(lots: LotBalance[], weightKg: string) {
+  if (!/^\d+(?:\.\d{1,3})?$/.test(weightKg.trim()) || new Big(weightKg.trim()).lte(0)) return undefined;
+  return rollLotPicks(lots, weightKg.trim());
+}
 
 // Film rolls put on the machine, shown inside the pack format card.
 // "Finish" marks a roll empty, "Add roll" puts the next one on. The last roll gets the rest of the packs.
-// A finished roll's leftover is loss.
-export function FilmRollsEditor({ name, rolls: saved, totalPacks, gramsPerPack, disabled, onChange }: Props) {
-  const rolls = saved.length ? saved : [emptyFilmRoll()];
+// A finished roll's leftover is loss. The roll already on the machine is roll 1; its kg left can't be typed.
+export function FilmRollsEditor({ name, rolls: saved, totalPacks, gramsPerPack, disabled, onChange, openRoll, lots }: Props) {
+  const rolls = effectiveRolls(saved, openRoll);
   let result: ReturnType<typeof filmRollUse> | null = null;
   let error = "";
   try { result = filmRollUse({ name, rolls: rollsInput(rolls), totalPacks, gramsPerPack }); }
   catch (caught) { error = caught instanceof Error ? caught.message : "Check the rolls"; }
-  const typed = rolls.some((roll) => roll.weightKg.trim() !== "");
+  const typed = !!openRoll || rolls.some((roll) => roll.weightKg.trim() !== "");
   const needKg = packsWeightKg(String(totalPacks), gramsPerPack);
   const change = (index: number, patch: Partial<FilmRollDraft>) => onChange(rolls.map((roll, at) => (at === index ? { ...roll, ...patch } : roll)));
   const lastIndex = rolls.length - 1;
@@ -35,12 +51,20 @@ export function FilmRollsEditor({ name, rolls: saved, totalPacks, gramsPerPack, 
         const label = `${name} roll ${index + 1}`;
         const last = index === rolls.length - 1;
         const row = result?.rolls[index];
+        const carried = !!roll.carriedRollId && !!openRoll;
+        const fromLots = carried ? undefined : newRollLots(lots, roll.weightKg);
         return (
           <div key={index} className="flex flex-wrap items-center gap-2">
             <span className="w-12 text-sm text-muted-foreground">{`Roll ${index + 1}`}</span>
-            <Input aria-label={`${label} weight (kg)`} inputMode="decimal" className="h-9 w-20" placeholder="kg" disabled={disabled}
-              value={roll.weightKg} onChange={(event) => change(index, { weightKg: event.target.value })} />
-            <span className="text-sm text-muted-foreground">kg</span>
+            {carried ? (
+              <span className="text-sm">{`On the machine · ${new Big(openRoll.remainingKg).toString()} kg left · from ${openRoll.batchId}`}</span>
+            ) : (
+              <>
+                <Input aria-label={`${label} weight (kg)`} inputMode="decimal" className="h-9 w-20" placeholder="kg" disabled={disabled}
+                  value={roll.weightKg} onChange={(event) => change(index, { weightKg: event.target.value })} />
+                <span className="text-sm text-muted-foreground">kg</span>
+              </>
+            )}
             {last ? (
               <span className="w-20 text-sm tabular-nums">{`${count(Math.max(packsLeft, 0))} packs`}</span>
             ) : (
@@ -52,11 +76,19 @@ export function FilmRollsEditor({ name, rolls: saved, totalPacks, gramsPerPack, 
                 {row.finished ? `Loss ${row.lossKg} kg` : `Left ${row.leftKg} kg`}
               </span>
             )}
+            {fromLots === null && (
+              <p className="w-full text-sm text-destructive">{`Not enough stock for a ${new Big(roll.weightKg.trim()).toString()} kg roll. Check stock.`}</p>
+            )}
+            {fromLots && fromLots.length > 1 && (
+              <p role="alert" className="w-full rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-sm text-amber-600">
+                {`Old stock first: ${fromLots.map((lot) => `${new Big(lot.take).toString()} kg from ${lotDateLabel(lot, lots)}`).join(", then ")}.`}
+              </p>
+            )}
           </div>
         );
       })}
       <div className="flex flex-wrap items-center gap-2">
-        {result && typed && <span className="text-sm font-medium tabular-nums">{`From stock ${result.takenKg} kg · Loss ${result.lossKg} kg`}</span>}
+        {result && typed && <span className="text-sm font-medium tabular-nums">{`New stock ${result.newStockKg} kg · Loss ${result.lossKg} kg`}</span>}
         {!result && typed && <span className="text-sm text-destructive">{error}</span>}
         <span className="ml-auto flex">
           {!lastRoll.finished && (

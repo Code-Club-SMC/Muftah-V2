@@ -38,9 +38,12 @@ describe("counted packaging taken", () => {
   });
 });
 
-function Rolls({ packs }: { packs: number }) {
+const lot = (lotId: string, quantity: string, day: string) => ({ lotId, unitPrice: "520", quantity, firstPurchasedAt: `2026-10-${day}T00:00:00Z` });
+const plenty = [lot("l1", "100.000", "01")];
+
+function Rolls({ packs, openRoll = null, lots = plenty }: { packs: number; openRoll?: { id: string; remainingKg: string; batchId: string } | null; lots?: ReturnType<typeof lot>[] }) {
   const [rolls, setRolls] = useState<FilmRollDraft[]>([]);
-  return <FilmRollsEditor name="Film" rolls={rolls} totalPacks={packs} gramsPerPack="5" disabled={false} onChange={setRolls} />;
+  return <FilmRollsEditor name="Film" rolls={rolls} totalPacks={packs} gramsPerPack="5" disabled={false} onChange={setRolls} openRoll={openRoll} lots={lots} />;
 }
 
 describe("film rolls", () => {
@@ -54,7 +57,7 @@ describe("film rolls", () => {
     type("Film roll 1 weight (kg)", "30");
     expect(screen.getByText("1,000 packs")).toBeTruthy();
     expect(screen.getByText("Left 25.000 kg")).toBeTruthy();
-    expect(screen.getByText("From stock 5.000 kg · Loss 0.000 kg")).toBeTruthy();
+    expect(screen.getByText("New stock 30.000 kg · Loss 0.000 kg")).toBeTruthy();
   });
 
   it("finish a roll, add the next, and the finished roll's leftover is loss", () => {
@@ -66,7 +69,7 @@ describe("film rolls", () => {
     type("Film roll 2 weight (kg)", "20");
     expect(screen.getByText("Loss 1.000 kg")).toBeTruthy();
     expect(screen.getByText("200 packs")).toBeTruthy();
-    expect(screen.getByText("From stock 31.000 kg · Loss 1.000 kg")).toBeTruthy();
+    expect(screen.getByText("New stock 50.000 kg · Loss 1.000 kg")).toBeTruthy();
   });
 
   it("finishing the last roll at the end gives it the rest of the packs and needs no extra roll", () => {
@@ -74,9 +77,9 @@ describe("film rolls", () => {
     type("Film roll 1 weight (kg)", "30");
     fireEvent.click(screen.getByRole("button", { name: "Finish Film roll 1" }));
     expect(screen.queryByLabelText("Film roll 2 weight (kg)")).toBeNull();
-    expect(screen.getByText("From stock 30.000 kg · Loss 1.000 kg")).toBeTruthy();
+    expect(screen.getByText("New stock 30.000 kg · Loss 1.000 kg")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Undo finish Film roll 1" }));
-    expect(screen.getByText("From stock 29.000 kg · Loss 0.000 kg")).toBeTruthy();
+    expect(screen.getByText("New stock 30.000 kg · Loss 0.000 kg")).toBeTruthy();
   });
 
   it("an added roll can be removed again", () => {
@@ -85,7 +88,37 @@ describe("film rolls", () => {
     fireEvent.click(screen.getByRole("button", { name: "Finish Film roll 1" }));
     fireEvent.click(screen.getByRole("button", { name: "Add roll after Film roll 1" }));
     fireEvent.click(screen.getByRole("button", { name: "Remove Film roll 2" }));
-    expect(screen.getByText("From stock 30.000 kg · Loss 1.000 kg")).toBeTruthy();
+    expect(screen.getByText("New stock 30.000 kg · Loss 1.000 kg")).toBeTruthy();
+  });
+
+  it("continues the roll already on the machine as roll 1, with no weight box", () => {
+    render(<Rolls packs={1000} openRoll={{ id: "r1", remainingKg: "25.000", batchId: "A0006" }} />);
+    expect(screen.getByText("On the machine · 25 kg left · from A0006")).toBeTruthy();
+    expect(screen.queryByLabelText("Film roll 1 weight (kg)")).toBeNull();
+    expect(screen.getByText("Left 20.000 kg")).toBeTruthy();
+    expect(screen.getByText("New stock 0.000 kg · Loss 0.000 kg")).toBeTruthy();
+  });
+
+  it("finishing the roll on the machine puts its leftover as loss, and a new roll is typed", () => {
+    render(<Rolls packs={5000} openRoll={{ id: "r1", remainingKg: "25.000", batchId: "A0006" }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Finish Film roll 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add roll after Film roll 1" }));
+    type("Film roll 1 packs", "4800");
+    type("Film roll 2 weight (kg)", "20");
+    expect(screen.getByText("Loss 1.000 kg")).toBeTruthy();
+    expect(screen.getByText("New stock 20.000 kg · Loss 1.000 kg")).toBeTruthy();
+  });
+
+  it("warns clearly when a new roll uses up an old lot's last kg first", () => {
+    render(<Rolls packs={100} lots={[lot("old", "10.000", "01"), lot("new", "50.000", "09")]} />);
+    type("Film roll 1 weight (kg)", "30");
+    expect(screen.getByRole("alert").textContent).toBe("Old stock first: 10 kg from Lot 1 Oct, then 20 kg from Lot 9 Oct.");
+  });
+
+  it("says when stock is short for a new roll", () => {
+    render(<Rolls packs={100} lots={[lot("old", "10.000", "01")]} />);
+    type("Film roll 1 weight (kg)", "30");
+    expect(screen.getByText("Not enough stock for a 30 kg roll. Check stock.")).toBeTruthy();
   });
 
   it("shows the error when a roll is too light for its packs", () => {
