@@ -78,6 +78,18 @@ function materialNeedsFor(data: PackingContext, lines: PackingDraft["lines"]) {
   }
 }
 
+// Every packaging material a format takes: its pack, its carton when it uses cartons, and extras.
+function formatMaterialIds(data: PackingContext, recipeId: string) {
+  const own = data.formatMaterials.find((item) => item.formatId === recipeId);
+  const format = data.formats.find((item) => item.id === recipeId);
+  const ids = [
+    own?.containerPackagingId,
+    format?.usesCartons ? own?.cartonPackagingId : null,
+    ...data.extras.filter((extra) => extra.recipeId === recipeId).map((extra) => extra.packagingMaterialId),
+  ];
+  return [...new Set(ids)].filter((id): id is string => !!id && !!data.materials.find((item) => item.id === id));
+}
+
 export function BatchPackingForm({ mixingRunId }: { mixingRunId: string }) {
   const query = useBatchPacking(mixingRunId);
   const viewer = useViewerAccess();
@@ -140,7 +152,9 @@ export function BatchPackingEditor({
   const mutation = useRecordBatchPacking();
   const refreshStock = useRefreshBatchPacking();
   const { needs, error: materialsError } = materialNeedsFor(data, draft?.lines ?? []);
-  const lots = useMaterialLots(data.warehouseId, "packaging", [...needs.keys()]);
+  // Stock of every material shown on the cards, even before any packs are counted.
+  const shownMaterialIds = new Set([...needs.keys(), ...(draft?.lines ?? []).flatMap((line) => formatMaterialIds(data, line.recipeId))]);
+  const lots = useMaterialLots(data.warehouseId, "packaging", [...shownMaterialIds]);
 
   useEffect(() => {
     try {
@@ -297,17 +311,7 @@ export function BatchPackingEditor({
       lots: lots.data?.[materialId] ?? [],
     };
   });
-  // Every packaging material a format takes: its pack, its carton when it uses cartons, and extras.
-  const materialsFor = (recipeId: string) => {
-    const own = data.formatMaterials.find((item) => item.formatId === recipeId);
-    const format = formats.find((item) => item.id === recipeId);
-    const ids = [
-      own?.containerPackagingId,
-      format?.usesCartons ? own?.cartonPackagingId : null,
-      ...data.extras.filter((extra) => extra.recipeId === recipeId).map((extra) => extra.packagingMaterialId),
-    ];
-    return [...new Set(ids)].filter((id): id is string => !!id && !!data.materials.find((item) => item.id === id));
-  };
+  const materialsFor = (recipeId: string) => formatMaterialIds(data, recipeId);
   const materialItem = (materialId: string, counted: boolean): FormatMaterialItem => {
     const material = data.materials.find((item) => item.id === materialId);
     const measuredInKg = !!material?.measuredInKg;
@@ -324,12 +328,17 @@ export function BatchPackingEditor({
   };
   const setLotPicks = (materialId: string, picks: LotPick[]) =>
     setDraft((current) => current && { ...current, lotPicks: { ...current.lotPicks, [materialId]: picks } });
+  const stockOutOf = (materialId: string, value: MaterialUseDraft | undefined) => {
+    const material = data.materials.find((item) => item.id === materialId);
+    return stockOutFor({ name: material?.name ?? "Packaging material", measuredInKg: !!material?.measuredInKg, needed: needs.get(materialId)?.total.toString() ?? "0", gramsPerShopper: material?.weightPerPack ?? null, value, openRoll: openRollFor(materialId) });
+  };
   // A new count or new rolls change what leaves stock, so the picker pre-fills again.
   const setMaterialUse = (materialId: string, value: MaterialUseDraft) =>
     setDraft((current) => {
       if (!current) return current;
       const old = current.materialUse[materialId];
-      const changed = old?.taken !== value.taken || JSON.stringify(old?.rolls ?? []) !== JSON.stringify(value.rolls);
+      // Only a change in what leaves stock clears the picks. A same total would leave the picker empty.
+      const changed = stockOutOf(materialId, old) !== stockOutOf(materialId, value) || JSON.stringify(old?.rolls ?? []) !== JSON.stringify(value.rolls);
       const { [materialId]: _old, ...otherPicks } = current.lotPicks;
       return {
         ...current,

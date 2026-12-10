@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("@/hooks/stock/use-material-lots", () => ({
   useMaterialLots: (_warehouseId: string, _type: string, ids: string[]) => ({
-    data: ids.length ? mocks.lots() : undefined,
+    data: ids.length ? mocks.lots(ids) : undefined,
     error: null,
   }),
 }));
@@ -305,6 +305,26 @@ describe("batch packing operator form", () => {
         { materialId: "carton", picks: expect.arrayContaining([{ lotId: "carton-a", quantity: "1" }, { lotId: "carton-b", quantity: "1" }]), taken: "2" },
       ]),
     );
+  });
+
+  it("loads stock for a format's materials before any packs are counted", async () => {
+    mount();
+    await add("100");
+    expect(screen.getByLabelText("Rs.100: Full cartons")).toBeTruthy();
+    expect([...mocks.lots.mock.lastCall![0]].sort()).toEqual(["carton", "pouch"]);
+  });
+
+  it("keeps the pre-filled lot when the count taken changes but stock out stays the same", async () => {
+    mount();
+    await add("100");
+    count("Rs.100: Full cartons", "2");
+    const taken = () => screen.getByLabelText("Carton taken (pcs)");
+    fireEvent.change(taken(), { target: { value: "1" } });
+    const carton = () => screen.getByLabelText("Lot 1 Oct, 1000 pcs here") as HTMLInputElement;
+    expect(carton().value).toBe("2.000");
+    fireEvent.change(taken(), { target: { value: "2" } });
+    expect(carton().value).toBe("2.000");
+    expect(screen.getByText("Total 2 of 2 pcs ✓")).toBeTruthy();
   });
 
   it("calculates whole packs from kg and shows the powder remainder", async () => {
