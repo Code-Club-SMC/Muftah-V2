@@ -93,7 +93,13 @@ export const {
   returnLines,
   integrityAlerts,
 } = manufacturingSchema;
-export const { customers, invoices, invoiceItems, invoiceNumberCounters } = salesSchema;
+export const {
+  customers,
+  distributorRateGroups,
+  invoices,
+  invoiceItems,
+  invoiceNumberCounters,
+} = salesSchema;
 export const {
   salesmen,
   drivers,

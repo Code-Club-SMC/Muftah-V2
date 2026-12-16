@@ -88,8 +88,8 @@ export const entityRecipeRates = pgTable(
     id: text("id")
       .primaryKey()
       .$defaultFn(() => createId()),
-    entityType: text("entity_type").notNull(), // "distributor" | "order_booker" | "general"
-    entityId: text("entity_id").notNull(), // customers.id OR orderBookers.id OR "general"
+    entityType: text("entity_type").notNull(), // "distributor" | "distributor_group" | "order_booker" | "general"
+    entityId: text("entity_id").notNull(), // customers.id, distributorRateGroups.id, orderBookers.id OR "general"
     recipeId: text("recipe_id")
       .notNull()
       .references(() => recipes.id, { onDelete: "cascade" }),

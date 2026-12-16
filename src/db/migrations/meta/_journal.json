@@ -309,6 +309,13 @@
       "when": 1796829863398,
       "tag": "0043_stiff_husk",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797434955254,
+      "tag": "0044_dapper_cable",
+      "breakpoints": true
     }
   ]
 }

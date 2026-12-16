@@ -49,6 +49,25 @@ export const invoiceNumberCounters = pgTable(
   ],
 );
 
+// --- DISTRIBUTOR RATE GROUPS (members share one recipe price list) ---
+// The list itself is in entity_recipe_rates with entity_type "distributor_group".
+export const distributorRateGroups = pgTable(
+  "distributor_rate_groups",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    name: text("name").notNull(),
+    updatedById: text("updated_by_id").references(() => user.id),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("distributor_rate_groups_name_unique").on(
+      sql`lower(${table.name})`,
+    ),
+  ],
+);
+
 // --- CUSTOMERS ---
 export const customers = pgTable(
   "customers",
@@ -100,9 +119,14 @@ export const customers = pgTable(
     defaultMargin: decimal("default_margin", { precision: 5, scale: 2 }).default("0"), // distributor default margin %
     creditLimit: decimal("credit_limit", { precision: 12, scale: 2 }).default("0"),
     creditHold: boolean("credit_hold").default(false),
+    rateGroupId: text("rate_group_id").references(
+      () => distributorRateGroups.id,
+      { onDelete: "set null" },
+    ),
     ...timestamps,
   },
   (table) => ({
+    rateGroupIdx: index("customers_rate_group_id_idx").on(table.rateGroupId),
     creditBalanceNonNegativeCheck: check(
       "customers_credit_balance_nonnegative_check",
       sql`${table.creditBalance} >= 0`,
