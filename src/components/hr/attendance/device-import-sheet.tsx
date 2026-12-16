@@ -92,6 +92,24 @@ const importStatusLabels: Record<DeviceImportStatus, string> = {
   completed: "Import completed",
   undone: "Import undone",
 };
+const duplicateNotices: Record<
+  DeviceImportStatus,
+  { title: string; detail: string }
+> = {
+  preview: {
+    title: "Uploaded before, but not imported yet",
+    detail:
+      "Nothing was saved from that upload. Import this one, or open that upload and import it instead.",
+  },
+  completed: {
+    title: "This file was already imported",
+    detail: "Punches already recorded are never added twice.",
+  },
+  undone: {
+    title: "Imported before, then undone",
+    detail: "The punches that import added were removed.",
+  },
+};
 const needsAttention = (status: DeviceImportRowStatus) =>
   status === "needs_review" || status === "blocked";
 
@@ -516,18 +534,29 @@ export function DeviceImportSheet({ open, onOpenChange }: Props) {
                 {preview.duplicateOf && (
                   <Alert className="border-amber-500/40 bg-amber-500/10">
                     <AlertTitle className="text-amber-700 dark:text-amber-400">
-                      {preview.duplicateOf.status === "completed"
-                        ? "This file was already imported"
-                        : "This file was uploaded before"}
+                      {duplicateNotices[preview.duplicateOf.status].title}
                     </AlertTitle>
                     <AlertDescription>
-                      The same file was uploaded as{" "}
-                      {preview.duplicateOf.filename} on{" "}
-                      {new Date(preview.duplicateOf.createdAt).toLocaleString(
-                        "en-PK",
-                      )}{" "}
-                      ({importStatusLabels[preview.duplicateOf.status]}).
-                      Punches already recorded are never added twice.
+                      <p>
+                        The same file was uploaded as{" "}
+                        {preview.duplicateOf.filename} on{" "}
+                        {new Date(preview.duplicateOf.createdAt).toLocaleString(
+                          "en-PK",
+                        )}
+                        . {duplicateNotices[preview.duplicateOf.status].detail}
+                      </p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="mt-2"
+                        disabled={busy}
+                        onClick={() =>
+                          void handleRefresh(preview.duplicateOf!.importId, {})
+                        }
+                      >
+                        Open that upload
+                      </Button>
                     </AlertDescription>
                   </Alert>
                 )}

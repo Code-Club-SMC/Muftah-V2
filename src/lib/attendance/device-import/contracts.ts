@@ -67,6 +67,7 @@ export type DeviceImportPreview = {
   savedLinks?: { personId: string; employeeId: string }[];
   /** The most relevant earlier upload of the same file bytes. */
   duplicateOf?: {
+    importId: string;
     filename: string;
     createdAt: string;
     status: DeviceImportStatus;

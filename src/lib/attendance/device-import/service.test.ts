@@ -429,6 +429,23 @@ describe("recovering from a wrong device report", () => {
     const different = await uploadDeviceAttendance(file("09:00, 18:00"), "hr-1");
     expect(different.duplicateOf).toBeUndefined();
   });
+  it("points to an earlier preview only while this upload is not imported", async () => {
+    const first = await uploadDeviceAttendance(file(), "hr-1");
+    vi.setSystemTime(new Date("2026-10-14T12:05:00+05:00"));
+    const again = await uploadDeviceAttendance(file(), "hr-1");
+    expect(again.duplicateOf).toMatchObject({
+      importId: first.importId,
+      status: "preview",
+    });
+    const reopened = await previewDeviceAttendance({ importId: first.importId });
+    expect(reopened.duplicateOf).toBeUndefined();
+    Object.assign(
+      rows(deviceAttendanceImports).find((row) => row.id === again.importId)!,
+      { status: "completed" },
+    );
+    const imported = await previewDeviceAttendance({ importId: again.importId });
+    expect(imported.duplicateOf).toBeUndefined();
+  });
   describe("field staff days missing from the report", () => {
     const driverFile = (personId: string) =>
       new NodeFile(

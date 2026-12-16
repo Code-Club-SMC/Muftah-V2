@@ -459,18 +459,21 @@ async function buildPlans(
     recordedDates: recorded.map((r) => r.date),
     today: nowPKTDate(),
   });
-  const earlierUploads = await tx.query.deviceAttendanceImports.findMany({
-    columns: { filename: true, createdAt: true, status: true },
+  const sameFileUploads = await tx.query.deviceAttendanceImports.findMany({
+    columns: { id: true, filename: true, createdAt: true, status: true },
     where: and(
       eq(deviceAttendanceImports.fileSha256, batch.fileSha256),
       ne(deviceAttendanceImports.id, batch.id),
     ),
     orderBy: [desc(deviceAttendanceImports.createdAt)],
   });
-  // An earlier completed import matters more than an abandoned preview.
+  // A completed import matters more than an abandoned preview. Uploads that were never
+  // imported, or were undone, only matter to a later upload that is not imported itself.
   const duplicate =
-    earlierUploads.find((upload) => upload.status === "completed") ??
-    earlierUploads[0];
+    sameFileUploads.find((upload) => upload.status === "completed") ??
+    (batch.status === "completed"
+      ? undefined
+      : sameFileUploads.find((upload) => upload.createdAt < batch.createdAt));
   return {
     employeePlans,
     fieldDays,
@@ -494,6 +497,7 @@ async function buildPlans(
         .filter((link) => rowsByPerson.has(link.personId))
         .map(({ personId, employeeId }) => ({ personId, employeeId })),
       duplicateOf: duplicate && {
+        importId: duplicate.id,
         filename: duplicate.filename,
         createdAt: duplicate.createdAt.toISOString(),
         status: duplicate.status,

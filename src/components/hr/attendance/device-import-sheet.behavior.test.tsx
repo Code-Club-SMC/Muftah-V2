@@ -562,11 +562,48 @@ describe("device import sheet behavior", () => {
     );
   });
 
+  it("says an earlier preview was not imported and opens it", async () => {
+    mocks.upload.mockResolvedValue({
+      ...structuredClone(report),
+      duplicateOf: {
+        importId: "import-0",
+        filename: "device-old.csv",
+        createdAt: "2026-10-01T12:00:00Z",
+        status: "preview",
+      },
+    });
+    mocks.preview.mockResolvedValue({
+      ...structuredClone(report),
+      importId: "import-0",
+      filename: "device-old.csv",
+    });
+    setup();
+    await uploadReport();
+    expect(
+      screen.getByText("Uploaded before, but not imported yet"),
+    ).toBeTruthy();
+    expect(
+      screen.getByText(/Nothing was saved from that upload\./),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open that upload" }));
+    await waitFor(() =>
+      expect(mocks.preview).toHaveBeenCalledWith({
+        data: { importId: "import-0", mappings: {} },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByText("Uploaded before, but not imported yet"),
+      ).toBeNull(),
+    );
+  });
+
   it("warns about a duplicate file and unlinks a saved Person ID", async () => {
     mocks.upload.mockResolvedValue({
       ...structuredClone(report),
       savedLinks: [{ personId: "EMP01", employeeId: "employee-1" }],
       duplicateOf: {
+        importId: "import-0",
         filename: "device-old.csv",
         createdAt: "2026-10-01T12:00:00Z",
         status: "completed",
