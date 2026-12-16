@@ -7,7 +7,20 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { useRateGroups } from "@/hooks/sales/use-rate-groups";
+import { useViewerAccess } from "@/hooks/use-viewer-access";
+import { hasPermission } from "@/lib/rbac";
+import { RateGroupDialog } from "./rate-group-dialog";
+import { RateGroupPanel } from "./rate-group-panel";
 import {
   useDeleteEntityRecipeRate,
   useGetEntityRecipeRatesForEntity,
@@ -30,8 +43,27 @@ export function RecipeRatesTab() {
   const [entityType, setEntityType] = useState<EntityRecipeRateEntityType>("order_booker");
   const [entityId, setEntityId] = useState("");
   const [search, setSearch] = useState("");
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const { data: viewer } = useViewerAccess();
+  const canManage = !!viewer && hasPermission(viewer.permissions, "sales.config.manage");
+
+  // For distributors, `entityId` holds "group:<id>" or "customer:<id>". A distributor in a
+  // group opens the group's list, because their rates can't change alone.
+  const isDistributor = entityType === "distributor";
+  const { data: groups = [], isSuccess: groupsLoaded, error: groupsError } = useRateGroups(isDistributor);
+  const pickedCustomerId = isDistributor && entityId.startsWith("customer:") ? entityId.slice(9) : null;
+  const activeGroup = !isDistributor
+    ? undefined
+    : pickedCustomerId
+      ? groups.find((group) => group.members.some((member) => member.id === pickedCustomerId))
+      : groups.find((group) => `group:${group.id}` === entityId);
+  const rateEntityType: EntityRecipeRateEntityType = activeGroup ? "distributor_group" : entityType;
   const resolvedEntityId =
-    entityType === "general" ? GENERAL_RECIPE_RATE_ENTITY_ID : entityId;
+    entityType === "general"
+      ? GENERAL_RECIPE_RATE_ENTITY_ID
+      : isDistributor
+        ? (activeGroup?.id ?? pickedCustomerId ?? "")
+        : entityId;
 
   // Fetch distributors or order bookers based on entity type
   const { data: distributors } = useQuery({
@@ -53,7 +85,7 @@ export function RecipeRatesTab() {
 
   // Fetch configured rates for the selected entity
   const { data: configuredRates } = useGetEntityRecipeRatesForEntity(
-    entityType,
+    rateEntityType,
     resolvedEntityId,
     !!resolvedEntityId,
   );
@@ -87,12 +119,12 @@ export function RecipeRatesTab() {
     return Array.from(groups.values()).sort((a, b) => a.productName.localeCompare(b.productName));
   }, [recipesList, search]);
 
-  const entityOptions =
-    entityType === "distributor"
-      ? (distributors?.data ?? []).map((d: any) => ({ id: d.id, name: d.name }))
-      : entityType === "order_booker"
-      ? (orderBookers ?? []).map((ob: any) => ({ id: ob.id, name: ob.name }))
-      : [];
+  const distributorOptions: { id: string; name: string }[] = (distributors?.data ?? []).map(
+    (d: any) => ({ id: d.id, name: d.name }),
+  );
+  const orderBookerOptions: { id: string; name: string }[] = (orderBookers ?? []).map(
+    (ob: any) => ({ id: ob.id, name: ob.name }),
+  );
 
   const configuredCount = rateMap.size;
   const totalRecipes = (recipesList ?? []).length;
@@ -107,6 +139,11 @@ export function RecipeRatesTab() {
             Per-pack price is derived from the carton rate and recipe's containers-per-carton.
           </p>
         </div>
+        {isDistributor && canManage && (
+          <Button size="sm" onClick={() => setCreatingGroup(true)} disabled={!groupsLoaded || !distributors}>
+            <Plus className="size-3.5 mr-1" />New group
+          </Button>
+        )}
       </div>
 
       {/* Entity type + entity selector + search */}
@@ -137,14 +174,40 @@ export function RecipeRatesTab() {
             <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {entityType === "distributor" ? "Distributor" : "Order Booker"}
             </Label>
-            <Select value={entityId} onValueChange={setEntityId}>
-              <SelectTrigger>
-                <SelectValue placeholder={`Select ${entityType === "distributor" ? "distributor" : "order booker"}`} />
+            <Select value={entityId} onValueChange={setEntityId} disabled={isDistributor && !groupsLoaded}>
+              <SelectTrigger aria-label={isDistributor ? "Distributor or group" : "Order Booker"}>
+                <SelectValue placeholder={`Select ${isDistributor ? "distributor or group" : "order booker"}`} />
               </SelectTrigger>
               <SelectContent>
-                {entityOptions.map((e) => (
-                  <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
-                ))}
+                {!isDistributor ? (
+                  orderBookerOptions.map((e) => (
+                    <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
+                  ))
+                ) : (
+                  <>
+                    {groups.length > 0 && (
+                      <SelectGroup>
+                        <SelectLabel>Groups</SelectLabel>
+                        {groups.map((group) => (
+                          <SelectItem key={group.id} value={`group:${group.id}`}>
+                            {group.name} ({group.members.length})
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    )}
+                    <SelectGroup>
+                      <SelectLabel>Distributors</SelectLabel>
+                      {distributorOptions.map((d) => {
+                        const group = groups.find((g) => g.members.some((member) => member.id === d.id));
+                        return (
+                          <SelectItem key={d.id} value={`customer:${d.id}`}>
+                            {d.name}{group ? ` · ${group.name}` : ""}
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectGroup>
+                  </>
+                )}
               </SelectContent>
             </Select>
           </div>
@@ -163,10 +226,38 @@ export function RecipeRatesTab() {
         </div>
       </div>
 
+      {groupsError && (
+        <p role="alert" className="text-sm text-destructive">Could not load rate groups. {groupsError.message}</p>
+      )}
+
+      {activeGroup && (
+        <RateGroupPanel
+          group={activeGroup}
+          pickedCustomerId={pickedCustomerId}
+          groups={groups}
+          distributors={distributorOptions}
+          canManage={canManage && !!distributors}
+          onDeleted={() => setEntityId("")}
+        />
+      )}
+
+      {creatingGroup && (
+        <RateGroupDialog
+          group={null}
+          groups={groups}
+          distributors={distributorOptions}
+          onClose={() => setCreatingGroup(false)}
+          onSaved={(id) => {
+            setCreatingGroup(false);
+            setEntityId(`group:${id}`);
+          }}
+        />
+      )}
+
       {!resolvedEntityId ? (
         <div className="text-center text-muted-foreground py-16 border border-dashed rounded-xl">
           <Package className="size-8 mx-auto mb-2 text-muted-foreground/40" />
-          <p className="text-sm">Select a {entityType === "distributor" ? "distributor" : "order booker"} to configure rates.</p>
+          <p className="text-sm">Select {isDistributor ? "a distributor or group" : "an order booker"} to configure rates.</p>
         </div>
       ) : (
         <>
@@ -175,7 +266,8 @@ export function RecipeRatesTab() {
             <Badge variant="outline" className="text-[10px]">{totalRecipes} total recipes</Badge>
           </div>
 
-          <div className="space-y-2">
+          {/* Keyed by owner so a half-typed price never carries over to another list. */}
+          <div key={`${rateEntityType}:${resolvedEntityId}`} className="space-y-2">
             {groupedRecipes.length === 0 ? (
               <div className="text-center text-muted-foreground py-10 text-sm border border-dashed rounded-xl">
                 No recipes match "{search}".
@@ -187,7 +279,7 @@ export function RecipeRatesTab() {
                   productName={group.productName}
                   recipes={group.recipes}
                   rateMap={rateMap}
-                  entityType={entityType}
+                  entityType={rateEntityType}
                   entityId={resolvedEntityId}
                 />
               ))
@@ -309,6 +401,7 @@ function RecipeRateRow({
           setValue("");
           toast.success("Rate removed");
         },
+        onError: (e: any) => toast.error(e.message || "Failed to remove rate"),
       },
     );
   };

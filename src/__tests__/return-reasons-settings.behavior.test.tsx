@@ -66,6 +66,14 @@ vi.mock("@/hooks/sales/use-entity-recipe-rates", () => ({
   useDeleteEntityRecipeRate: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
+vi.mock("@/hooks/sales/use-rate-groups", () => ({
+  useRateGroups: () => ({ data: [], isSuccess: true, error: null }),
+  useRateGroupPreview: () => ({ data: [], isSuccess: true, isFetching: false, error: null }),
+  useCreateRateGroup: () => ({ mutate: vi.fn(), isPending: false, error: null }),
+  useUpdateRateGroup: () => ({ mutate: vi.fn(), isPending: false, error: null }),
+  useDeleteRateGroup: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+
 vi.mock("@/server-functions/sales/sales-config-fn", () => ({
   getCustomersByTypeFn: mocks.getCustomersByType,
   getRecipesFn: mocks.getRecipes,
