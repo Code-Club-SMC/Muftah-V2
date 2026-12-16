@@ -76,22 +76,19 @@ export function RateGroupDialog({
     if (!on && id === sourceId) setSourceId("");
   };
 
-  const save = () => {
+  const save = async () => {
     const seen = changes.map(({ customerId, recipeId, from, to }) => ({ customerId, recipeId, from, to }));
-    const done = (saved: { id: string }) => {
+    try {
+      // Awaited, not a mutate callback: the refreshed list can unmount this form first, which drops those.
+      const saved = group
+        ? await update.mutateAsync({
+            id: group.id, name: name.trim(), addIds, removeIds: leaving.map((member) => member.id), changes: seen,
+          })
+        : await create.mutateAsync({ name: name.trim(), memberIds: addIds, sourceCustomerId: sourceId, changes: seen });
       toast.success("Rate group saved");
       onSaved(saved.id);
-    };
-    if (group) {
-      update.mutate(
-        { id: group.id, name: name.trim(), addIds, removeIds: leaving.map((member) => member.id), changes: seen },
-        { onSuccess: done },
-      );
-    } else {
-      create.mutate(
-        { name: name.trim(), memberIds: addIds, sourceCustomerId: sourceId, changes: seen },
-        { onSuccess: done },
-      );
+    } catch {
+      // The form shows the mutation's error.
     }
   };
 

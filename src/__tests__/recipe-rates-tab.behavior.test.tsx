@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RecipeRatesTab } from "@/components/sales/recipe-rates/recipe-rates-tab";
 
@@ -48,6 +49,7 @@ beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn();
   HTMLElement.prototype.hasPointerCapture = vi.fn(() => false);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.mocked(toast.success).mockClear();
   mocks.permissions = ["*"];
   mocks.groups.mockReset().mockResolvedValue([
     { id: "g1", name: "Punjab", members: [{ id: "ali", name: "Ali" }, { id: "bilal", name: "Bilal" }], rateCount: 1 },
@@ -165,6 +167,30 @@ it("asks before deleting a group", async () => {
   expect(mocks.remove).not.toHaveBeenCalled();
   fireEvent.click(button("Delete"));
   await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith({ data: { id: "g1" } }));
+});
+
+// Rates that refresh slower than the groups, so the panel is gone before the save finishes.
+const slowRates = () =>
+  mocks.rates.mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve([]), 50)));
+
+it("still confirms when the opened distributor leaves the group", async () => {
+  await pickDistributor("Ali · Punjab");
+  fireEvent.click(await screen.findByRole("button", { name: "Edit group" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Ali" }));
+  slowRates();
+  mocks.groups.mockResolvedValue([{ id: "g1", name: "Punjab", members: [{ id: "bilal", name: "Bilal" }], rateCount: 1 }]);
+  fireEvent.click(button("Save group"));
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Rate group saved"));
+});
+
+it("still confirms when the deleted group is gone from the list", async () => {
+  await pickDistributor("Punjab (2)");
+  fireEvent.click(await screen.findByRole("button", { name: "Delete group" }));
+  slowRates();
+  mocks.groups.mockResolvedValue([]);
+  fireEvent.click(button("Delete"));
+  await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Rate group deleted"));
+  await screen.findByText("Select a distributor or group to configure rates.");
 });
 
 it("hides the group buttons from a view-only user", async () => {

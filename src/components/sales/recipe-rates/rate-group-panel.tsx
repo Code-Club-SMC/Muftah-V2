@@ -50,6 +50,17 @@ export function RateGroupPanel({
   const [deleting, setDeleting] = useState(false);
   const remove = useDeleteRateGroup();
 
+  // Awaited, not a mutate callback: the refreshed list unmounts this panel first, which drops those.
+  const confirmDelete = async () => {
+    try {
+      await remove.mutateAsync(group.id);
+      toast.success("Rate group deleted");
+      onDeleted();
+    } catch (error) {
+      toast.error((error as Error).message);
+    }
+  };
+
   return (
     <div className="flex items-center justify-between gap-3 rounded-xl border bg-muted/20 px-4 py-3">
       <div>
@@ -89,15 +100,7 @@ export function RateGroupPanel({
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               disabled={remove.isPending}
-              onClick={() =>
-                remove.mutate(group.id, {
-                  onSuccess: () => {
-                    toast.success("Rate group deleted");
-                    onDeleted();
-                  },
-                  onError: (error) => toast.error(error.message),
-                })
-              }
+              onClick={confirmDelete}
             >
               Delete
             </AlertDialogAction>

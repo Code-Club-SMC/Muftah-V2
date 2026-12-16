@@ -50,9 +50,9 @@ const PRINT_DIALOG = resolve(
   process.cwd(),
   "src/components/sales/invoice-print-dialog.tsx",
 );
-const CONFIGURATIONS_ROUTE = resolve(
+const RECIPE_RATES_TAB = resolve(
   process.cwd(),
-  "src/routes/_protected/sales/configurations/index.tsx",
+  "src/components/sales/recipe-rates/recipe-rates-tab.tsx",
 );
 const INVOICE_TYPE_BADGE = resolve(
   process.cwd(),
@@ -560,7 +560,7 @@ describe("invoice create/edit regressions", () => {
     const source = readFileSync(CREATE_FORM, "utf8");
     const itemsSectionSource = readFileSync(ITEMS_SECTION, "utf8");
     const routeSource = readFileSync(NEW_INVOICE_ROUTE, "utf8");
-    const configSource = readFileSync(CONFIGURATIONS_ROUTE, "utf8");
+    const configSource = readFileSync(RECIPE_RATES_TAB, "utf8");
 
     expect(source).toContain('useGetRecipeRatesForEntity(');
     expect(source).toContain('"distributor"');
