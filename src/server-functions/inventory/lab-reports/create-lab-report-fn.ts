@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { db } from "@/db";
 import { chemicalLabReports } from "@/db/schemas/inventory-schema";
-import { requireInventoryManageMiddleware } from "@/lib/middlewares";
+import { requireLabReportManageMiddleware } from "@/lib/middlewares";
 import { z } from "zod";
 import { lockChemicalReportPurchase } from "@/lib/inventory/lab-report-ownership.server";
 
@@ -29,7 +29,7 @@ const createLabReportSchema = z.object({
 });
 
 export const createLabReportFn = createServerFn({ method: "POST" })
-    .middleware([requireInventoryManageMiddleware])
+    .middleware([requireLabReportManageMiddleware])
     .inputValidator(createLabReportSchema)
     .handler(async ({ data, context }) => {
       return db.transaction(async tx => {

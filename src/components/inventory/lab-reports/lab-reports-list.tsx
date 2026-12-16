@@ -9,7 +9,11 @@ import {
   useDeleteLabReport,
 } from "@/hooks/inventory/use-lab-reports";
 import { useViewerAccess } from "@/hooks/use-viewer-access";
-import { hasPermission } from "@/lib/rbac";
+import {
+  hasAnyPermission,
+  LAB_REPORT_MANAGE_PERMISSIONS,
+  LAB_REPORT_READ_PERMISSIONS,
+} from "@/lib/rbac";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -37,9 +41,10 @@ export function LabReportsList(props: Props) {
 
 function PurchaseReports({ chemicalId, chemicalName, purchaseId }: Props) {
   const { data: viewer } = useViewerAccess();
-  const canView = hasPermission(viewer?.permissions ?? [], "inventory.view");
+  const permissions = viewer?.permissions ?? [];
+  const canView = hasAnyPermission(permissions, LAB_REPORT_READ_PERMISSIONS);
   const canManage =
-    canView && hasPermission(viewer?.permissions ?? [], "inventory.manage");
+    canView && hasAnyPermission(permissions, LAB_REPORT_MANAGE_PERMISSIONS);
   const reports = useLabReports(canView ? chemicalId : "", purchaseId);
   const purchases = useChemicalReportPurchases(canView ? chemicalId : "");
   const deletion = useDeleteLabReport();
@@ -53,7 +58,7 @@ function PurchaseReports({ chemicalId, chemicalName, purchaseId }: Props) {
   if (!canView)
     return (
       <p className="text-sm text-muted-foreground">
-        Inventory view permission is required to open certificates.
+        Lab report or inventory view permission is required to open certificates.
       </p>
     );
   const rows =

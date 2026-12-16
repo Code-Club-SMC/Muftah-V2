@@ -18,7 +18,7 @@ vi.mock("@tanstack/react-start", () => ({ createServerFn: () => {
     handler: (fn: (input: unknown) => unknown) => async (input: { data: unknown }) => fn({ ...input, data: validator.parse(input.data) }) };
   return b;
 } }));
-vi.mock("@/lib/middlewares", () => ({ requireInventoryManageMiddleware: {}, requireInventoryViewMiddleware: {}, requireSuppliersManageMiddleware: {} }));
+vi.mock("@/lib/middlewares", () => ({ requireInventoryManageMiddleware: {}, requireInventoryViewMiddleware: {}, requireLabReportManageMiddleware: {}, requireLabReportReadMiddleware: {}, requireSuppliersManageMiddleware: {} }));
 vi.mock("@/lib/activity-logger.server", () => ({ logActivityQuiet: vi.fn() }));
 
 const details = (result: string) => ({ productName: "Soda", certifiedBy: "Test laboratory", reportDate: "2026-11-06", analysisItems: [{ item: "pH", requirement: "Lab supplied standard", result, passed: false }] });

@@ -5,11 +5,11 @@ import { db } from "@/db";
 import { chemicals, chemicalLabReports } from "@/db/schemas/inventory-schema";
 import { purchaseRecords } from "@/db/schemas/supplier-schema";
 import { suppliers } from "@/db/schemas/core-suppliers";
-import { requireInventoryViewMiddleware } from "@/lib/middlewares";
+import { requireLabReportReadMiddleware } from "@/lib/middlewares";
 import type { ChemicalReportPurchase } from "@/lib/inventory/chemical-report-contract";
 
 export const getChemicalReportPurchasesFn = createServerFn()
-  .middleware([requireInventoryViewMiddleware])
+  .middleware([requireLabReportReadMiddleware])
   .inputValidator(z.object({ chemicalId: z.string().min(1) }))
   .handler(async ({ data }): Promise<ChemicalReportPurchase[]> => db.select({
     purchaseId: purchaseRecords.id,

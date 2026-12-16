@@ -60,6 +60,8 @@ export const PERMISSION_KEYS = [
   "manufacturing.audit.export",
   "inventory.view",
   "inventory.manage",
+  "inventory.lab-reports.view",
+  "inventory.lab-reports.manage",
   "inventory.stock-reconciliation.manage",
   "inventory.returns.receive",
   "inventory.returns.dispose",
@@ -349,6 +351,22 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     moduleKey: "inventory",
     label: "Manage inventory",
     description: "Create and update inventory resources.",
+    kind: "action",
+  },
+  {
+    key: "inventory.lab-reports.view",
+    moduleKey: "inventory",
+    label: "View chemical lab reports",
+    description:
+      "Open the chemical lab reports page only, without stock, prices or the rest of inventory.",
+    kind: "route",
+    routePattern: "/inventory/lab-reports",
+  },
+  {
+    key: "inventory.lab-reports.manage",
+    moduleKey: "inventory",
+    label: "Manage chemical lab reports",
+    description: "Create, edit and delete lab reports for purchased chemicals.",
     kind: "action",
   },
   {
@@ -969,6 +987,14 @@ export const ROUTE_PERMISSION_RULES: Array<{
     permissions: ["inventory.view", "operator.view"],
   },
   {
+    matcher: /^\/inventory\/lab-reports\/?$/,
+    permissions: [
+      "inventory.lab-reports.view",
+      "inventory.lab-reports.manage",
+      "inventory.view",
+    ],
+  },
+  {
     matcher: /^\/inventory(?:\/.*)?$/,
     permissions: ["inventory.view"],
   },
@@ -1104,6 +1130,7 @@ export const LANDING_PATH_OPTIONS = [
   "/manufacturing/recipes",
   "/inventory/warehouses",
   "/inventory/factory-floor",
+  "/inventory/lab-reports",
   "/suppliers",
   "/sales/new-invoice",
   "/sales/customers",
@@ -1135,6 +1162,25 @@ export function hasPermission(
     ? grantedPermissions
     : new Set(grantedPermissions);
   return set.has("*") || set.has(permission);
+}
+
+/** Full inventory access includes lab reports; lab staff can hold the report permissions alone. */
+export const LAB_REPORT_READ_PERMISSIONS: PermissionKey[] = [
+  "inventory.lab-reports.view",
+  "inventory.lab-reports.manage",
+  "inventory.view",
+];
+export const LAB_REPORT_MANAGE_PERMISSIONS: PermissionKey[] = [
+  "inventory.lab-reports.manage",
+  "inventory.manage",
+];
+
+export function hasAnyPermission(
+  grantedPermissions: Iterable<string>,
+  permissions: PermissionKey[],
+) {
+  const set = new Set(grantedPermissions);
+  return permissions.some((permission) => hasPermission(set, permission));
 }
 
 export function canAccessPath(
@@ -1196,6 +1242,7 @@ export function getFirstAccessiblePath(grantedPermissions: Iterable<string>) {
     "/manufacturing/mixing",
     "/manufacturing/qc",
     "/inventory/warehouses",
+    "/inventory/lab-reports",
     "/hr/employees",
     "/suppliers",
   ];

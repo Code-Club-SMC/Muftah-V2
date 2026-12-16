@@ -109,6 +109,11 @@ export const navigations: NavigationItem[] = [
         icon: FactoryFloorIcon,
       },
       {
+        title: "Chemical Lab Reports",
+        url: "/inventory/lab-reports",
+        icon: ReportsIcon,
+      },
+      {
         title: "Returned Stock",
         url: "/inventory/returned-stock",
         icon: WarehouseIcon,

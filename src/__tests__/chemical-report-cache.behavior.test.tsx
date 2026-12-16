@@ -9,9 +9,10 @@ vi.mock("@/server-functions/inventory/lab-reports/update-lab-report-fn", () => (
 vi.mock("@/server-functions/inventory/lab-reports/delete-lab-report-fn", () => ({ deleteLabReportFn: mocks.remove }));
 vi.mock("@/server-functions/inventory/lab-reports/get-lab-reports-fn", () => ({ getLabReportsFn: mocks.list, getLabReportByIdFn: vi.fn() }));
 vi.mock("@/server-functions/inventory/lab-reports/get-chemical-report-purchases-fn", () => ({ getChemicalReportPurchasesFn: mocks.purchases }));
+vi.mock("@/server-functions/inventory/lab-reports/get-lab-report-chemicals-fn", () => ({ getLabReportChemicalsFn: vi.fn() }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 let client: QueryClient;
-const keys = [["lab-reports", "c", "all"], ["lab-reports", "c", "p"], ["lab-report", "r"], ["chemical-report-purchases", "c"], ["inventory"], ["factory-floor"], ["item-detail", "chemical", "c", 4]];
+const keys = [["lab-reports", "c", "all"], ["lab-reports", "c", "p"], ["lab-report", "r"], ["chemical-report-purchases", "c"], ["lab-report-chemicals"], ["inventory"], ["factory-floor"], ["item-detail", "chemical", "c", 4]];
 const wrapper = ({ children }: { children: React.ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 beforeEach(() => {
   vi.clearAllMocks();

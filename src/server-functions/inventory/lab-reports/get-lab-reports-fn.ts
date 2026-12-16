@@ -1,10 +1,16 @@
 import { createServerFn } from "@tanstack/react-start";
 import { db } from "@/db";
 import { chemicalLabReports } from "@/db/schemas/inventory-schema";
-import { requireInventoryViewMiddleware } from "@/lib/middlewares";
+import { requireLabReportReadMiddleware } from "@/lib/middlewares";
 import { eq, desc, and } from "drizzle-orm";
 import { z } from "zod";
 import { purchaseRecords } from "@/db/schemas/supplier-schema";
+
+// Lab staff may not see what a purchase cost, so prices and payments are left out.
+const reportPurchase = {
+    columns: { id: true, quantity: true, purchaseDate: true, voidedAt: true },
+    with: { supplier: { columns: { supplierName: true } } },
+} as const;
 
 const getLabReportsSchema = z.object({
     chemicalId: z.string().min(1),
@@ -12,7 +18,7 @@ const getLabReportsSchema = z.object({
 });
 
 export const getLabReportsFn = createServerFn()
-    .middleware([requireInventoryViewMiddleware])
+    .middleware([requireLabReportReadMiddleware])
     .inputValidator(getLabReportsSchema)
     .handler(async ({ data }) => {
         if (data.purchaseId) {
@@ -24,7 +30,7 @@ export const getLabReportsFn = createServerFn()
         const reports = await db.query.chemicalLabReports.findMany({
             where: and(eq(chemicalLabReports.chemicalId, data.chemicalId), data.purchaseId ? eq(chemicalLabReports.purchaseId, data.purchaseId) : undefined),
             with: {
-                purchase: { with: { supplier: { columns: { supplierName: true } } } },
+                purchase: reportPurchase,
                 createdBy: {
                     columns: { id: true, name: true },
                 },
@@ -43,13 +49,13 @@ const getLabReportByIdSchema = z.object({
 });
 
 export const getLabReportByIdFn = createServerFn()
-    .middleware([requireInventoryViewMiddleware])
+    .middleware([requireLabReportReadMiddleware])
     .inputValidator(getLabReportByIdSchema)
     .handler(async ({ data }) => {
         const report = await db.query.chemicalLabReports.findFirst({
             where: eq(chemicalLabReports.id, data.reportId),
             with: {
-                purchase: { with: { supplier: { columns: { supplierName: true } } } },
+                purchase: reportPurchase,
                 createdBy: {
                     columns: { id: true, name: true },
                 },

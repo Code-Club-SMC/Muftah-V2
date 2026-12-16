@@ -63,6 +63,7 @@ import { Route as ProtectedManufacturingPackagingIndexRouteImport } from './rout
 import { Route as ProtectedManufacturingMixingIndexRouteImport } from './routes/_protected/manufacturing/mixing/index'
 import { Route as ProtectedManufacturingFormulasIndexRouteImport } from './routes/_protected/manufacturing/formulas/index'
 import { Route as ProtectedInventoryWarehousesIndexRouteImport } from './routes/_protected/inventory/warehouses/index'
+import { Route as ProtectedInventoryLabReportsIndexRouteImport } from './routes/_protected/inventory/lab-reports/index'
 import { Route as ProtectedInventoryFactoryFloorIndexRouteImport } from './routes/_protected/inventory/factory-floor/index'
 import { Route as ProtectedHrSettingsIndexRouteImport } from './routes/_protected/hr/settings/index'
 import { Route as ProtectedHrPayrollIndexRouteImport } from './routes/_protected/hr/payroll/index'
@@ -413,6 +414,12 @@ const ProtectedInventoryWarehousesIndexRoute =
     path: '/inventory/warehouses/',
     getParentRoute: () => ProtectedRouteRoute,
   } as any)
+const ProtectedInventoryLabReportsIndexRoute =
+  ProtectedInventoryLabReportsIndexRouteImport.update({
+    id: '/inventory/lab-reports/',
+    path: '/inventory/lab-reports/',
+    getParentRoute: () => ProtectedRouteRoute,
+  } as any)
 const ProtectedInventoryFactoryFloorIndexRoute =
   ProtectedInventoryFactoryFloorIndexRouteImport.update({
     id: '/inventory/factory-floor/',
@@ -724,6 +731,7 @@ export interface FileRoutesByFullPath {
   '/hr/payroll/': typeof ProtectedHrPayrollIndexRoute
   '/hr/settings/': typeof ProtectedHrSettingsIndexRoute
   '/inventory/factory-floor/': typeof ProtectedInventoryFactoryFloorIndexRoute
+  '/inventory/lab-reports/': typeof ProtectedInventoryLabReportsIndexRoute
   '/inventory/warehouses/': typeof ProtectedInventoryWarehousesIndexRoute
   '/manufacturing/formulas/': typeof ProtectedManufacturingFormulasIndexRoute
   '/manufacturing/mixing/': typeof ProtectedManufacturingMixingIndexRoute
@@ -821,6 +829,7 @@ export interface FileRoutesByTo {
   '/hr/payroll': typeof ProtectedHrPayrollIndexRoute
   '/hr/settings': typeof ProtectedHrSettingsIndexRoute
   '/inventory/factory-floor': typeof ProtectedInventoryFactoryFloorIndexRoute
+  '/inventory/lab-reports': typeof ProtectedInventoryLabReportsIndexRoute
   '/inventory/warehouses': typeof ProtectedInventoryWarehousesIndexRoute
   '/manufacturing/formulas': typeof ProtectedManufacturingFormulasIndexRoute
   '/manufacturing/mixing': typeof ProtectedManufacturingMixingIndexRoute
@@ -922,6 +931,7 @@ export interface FileRoutesById {
   '/_protected/hr/payroll/': typeof ProtectedHrPayrollIndexRoute
   '/_protected/hr/settings/': typeof ProtectedHrSettingsIndexRoute
   '/_protected/inventory/factory-floor/': typeof ProtectedInventoryFactoryFloorIndexRoute
+  '/_protected/inventory/lab-reports/': typeof ProtectedInventoryLabReportsIndexRoute
   '/_protected/inventory/warehouses/': typeof ProtectedInventoryWarehousesIndexRoute
   '/_protected/manufacturing/formulas/': typeof ProtectedManufacturingFormulasIndexRoute
   '/_protected/manufacturing/mixing/': typeof ProtectedManufacturingMixingIndexRoute
@@ -1022,6 +1032,7 @@ export interface FileRouteTypes {
     | '/hr/payroll/'
     | '/hr/settings/'
     | '/inventory/factory-floor/'
+    | '/inventory/lab-reports/'
     | '/inventory/warehouses/'
     | '/manufacturing/formulas/'
     | '/manufacturing/mixing/'
@@ -1119,6 +1130,7 @@ export interface FileRouteTypes {
     | '/hr/payroll'
     | '/hr/settings'
     | '/inventory/factory-floor'
+    | '/inventory/lab-reports'
     | '/inventory/warehouses'
     | '/manufacturing/formulas'
     | '/manufacturing/mixing'
@@ -1219,6 +1231,7 @@ export interface FileRouteTypes {
     | '/_protected/hr/payroll/'
     | '/_protected/hr/settings/'
     | '/_protected/inventory/factory-floor/'
+    | '/_protected/inventory/lab-reports/'
     | '/_protected/inventory/warehouses/'
     | '/_protected/manufacturing/formulas/'
     | '/_protected/manufacturing/mixing/'
@@ -1662,6 +1675,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProtectedInventoryWarehousesIndexRouteImport
       parentRoute: typeof ProtectedRouteRoute
     }
+    '/_protected/inventory/lab-reports/': {
+      id: '/_protected/inventory/lab-reports/'
+      path: '/inventory/lab-reports'
+      fullPath: '/inventory/lab-reports/'
+      preLoaderRoute: typeof ProtectedInventoryLabReportsIndexRouteImport
+      parentRoute: typeof ProtectedRouteRoute
+    }
     '/_protected/inventory/factory-floor/': {
       id: '/_protected/inventory/factory-floor/'
       path: '/inventory/factory-floor'
@@ -2066,6 +2086,7 @@ interface ProtectedRouteRouteChildren {
   ProtectedHrPayrollIndexRoute: typeof ProtectedHrPayrollIndexRoute
   ProtectedHrSettingsIndexRoute: typeof ProtectedHrSettingsIndexRoute
   ProtectedInventoryFactoryFloorIndexRoute: typeof ProtectedInventoryFactoryFloorIndexRoute
+  ProtectedInventoryLabReportsIndexRoute: typeof ProtectedInventoryLabReportsIndexRoute
   ProtectedInventoryWarehousesIndexRoute: typeof ProtectedInventoryWarehousesIndexRoute
   ProtectedManufacturingFormulasIndexRoute: typeof ProtectedManufacturingFormulasIndexRoute
   ProtectedManufacturingMixingIndexRoute: typeof ProtectedManufacturingMixingIndexRoute
@@ -2151,6 +2172,8 @@ const ProtectedRouteRouteChildren: ProtectedRouteRouteChildren = {
   ProtectedHrSettingsIndexRoute: ProtectedHrSettingsIndexRoute,
   ProtectedInventoryFactoryFloorIndexRoute:
     ProtectedInventoryFactoryFloorIndexRoute,
+  ProtectedInventoryLabReportsIndexRoute:
+    ProtectedInventoryLabReportsIndexRoute,
   ProtectedInventoryWarehousesIndexRoute:
     ProtectedInventoryWarehousesIndexRoute,
   ProtectedManufacturingFormulasIndexRoute:

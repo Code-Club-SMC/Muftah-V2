@@ -5,7 +5,11 @@ import {
   getAuthContext,
   requirePermission,
 } from "./authz.server";
-import type { PermissionKey } from "./rbac";
+import {
+  LAB_REPORT_MANAGE_PERMISSIONS,
+  LAB_REPORT_READ_PERMISSIONS,
+  type PermissionKey,
+} from "./rbac";
 import { UnauthorizedError } from "./errors";
 
 const getRequestHref = () => getRequest()?.url ?? undefined;
@@ -188,6 +192,12 @@ export const requireInventoryViewMiddleware = createPermissionMiddleware(
 );
 export const requireInventoryManageMiddleware = createPermissionMiddleware(
   "inventory.manage",
+);
+export const requireLabReportReadMiddleware = createAnyPermissionMiddleware(
+  LAB_REPORT_READ_PERMISSIONS,
+);
+export const requireLabReportManageMiddleware = createAnyPermissionMiddleware(
+  LAB_REPORT_MANAGE_PERMISSIONS,
 );
 export const requireFactoryFloorViewMiddleware = createAnyPermissionMiddleware([
   "inventory.view",

@@ -8,6 +8,12 @@ import {
 import { deleteLabReportFn } from "@/server-functions/inventory/lab-reports/delete-lab-report-fn";
 import { updateLabReportFn } from "@/server-functions/inventory/lab-reports/update-lab-report-fn";
 import { getChemicalReportPurchasesFn } from "@/server-functions/inventory/lab-reports/get-chemical-report-purchases-fn";
+import { getLabReportChemicalsFn } from "@/server-functions/inventory/lab-reports/get-lab-report-chemicals-fn";
+
+export const useLabReportChemicals = () => useQuery({
+    queryKey: ["lab-report-chemicals"],
+    queryFn: () => getLabReportChemicalsFn(),
+});
 
 export const useLabReports = (chemicalId: string, purchaseId?: string) => {
     return useQuery({
@@ -24,7 +30,7 @@ export const useChemicalReportPurchases = (chemicalId: string) => useQuery({
 });
 
 async function invalidateReports(queryClient: QueryClient) {
-    await Promise.all(["lab-reports", "lab-report", "chemical-report-purchases", "purchase-edit-state", "factory-floor", "inventory", "item-detail"]
+    await Promise.all(["lab-reports", "lab-report", "lab-report-chemicals", "chemical-report-purchases", "purchase-edit-state", "factory-floor", "inventory", "item-detail"]
         .map(prefix => queryClient.invalidateQueries({ queryKey: [prefix] })));
 }
 

@@ -7,7 +7,7 @@ import { deleteLabReportFn } from "@/server-functions/inventory/lab-reports/dele
 
 const mocks = vi.hoisted(() => ({ transaction: vi.fn() }));
 vi.mock("@/db", () => ({ db: { transaction: mocks.transaction } }));
-vi.mock("@/lib/middlewares", () => ({ requireInventoryManageMiddleware: {} }));
+vi.mock("@/lib/middlewares", () => ({ requireLabReportManageMiddleware: {} }));
 vi.mock("@tanstack/react-start", () => ({ createServerFn: () => {
   let validator: { parse(data: unknown): unknown };
   const b = { middleware: () => b, inputValidator: (schema: typeof validator) => { validator = schema; return b; },
