@@ -344,7 +344,7 @@ type InvoiceLineResolution = {
   stagedItemId: string | null;
 };
 
-const buildConfiguredRecipePriceMap = async ({
+export const buildConfiguredRecipePriceMap = async ({
   tx,
   customerType,
   customerId,
