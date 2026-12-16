@@ -1,13 +1,15 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import { AppSidebar } from "@/components/custom/app-sidebar";
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
-import { viewerAccessQueryKey } from "@/hooks/use-viewer-access";
-import { getViewerAccessFn } from "@/server-functions/auth/get-viewer-access-fn";
+import { viewerAccessQueryOptions } from "@/hooks/use-viewer-access";
 import { canAccessPath } from "@/lib/rbac";
 
 export const Route = createFileRoute("/_protected")({
   beforeLoad: async ({ context, location }) => {
-    const viewerAccess = await getViewerAccessFn();
+    const viewerAccess = await context.queryClient.fetchQuery({
+      ...viewerAccessQueryOptions,
+      retry: false,
+    });
 
     if (!viewerAccess) {
       throw redirect({
@@ -23,8 +25,6 @@ export const Route = createFileRoute("/_protected")({
         to: viewerAccess.defaultLandingPath,
       });
     }
-
-    context.queryClient?.setQueryData(viewerAccessQueryKey, viewerAccess);
 
     return {
       viewerAccess,

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { viewerAccessQueryKey } from "@/hooks/use-viewer-access";
 import {
   archiveRoleFn,
   assignUserRoleFn,
@@ -22,8 +23,11 @@ const overviewQueryKey = ["admin-users"];
 export const useUsers = () => {
   const queryClient = useQueryClient();
 
-  const invalidateOverview = () =>
+  const invalidateOverview = () => {
     queryClient.invalidateQueries({ queryKey: overviewQueryKey });
+    // The change may affect the signed-in user's own role.
+    queryClient.invalidateQueries({ queryKey: viewerAccessQueryKey });
+  };
 
   const listUserSessions = (userId: string, enabled: boolean) => {
     return useQuery({
