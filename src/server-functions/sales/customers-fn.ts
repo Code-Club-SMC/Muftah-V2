@@ -7,6 +7,7 @@ import { count, like, or, SQL, sql, eq, gt, lt, and, sum as drizzleSum, desc as 
 import { parseISO, isValid } from "date-fns";
 import { createId } from "@paralleldrive/cuid2";
 import { logActivityQuiet } from "@/lib/activity-logger.server";
+import { customerTypeUpdate } from "@/lib/sales/rate-groups";
 
 // ── Shared sort config ─────────────────────────────────────────────────────
 const customerSortFields = {
@@ -390,7 +391,7 @@ export const updateCustomerFn = createServerFn()
       sanitizedUpdates.bankAccount = normalizeOptionalText(updates.bankAccount);
     }
     if (updates.customerType !== undefined) {
-      sanitizedUpdates.customerType = updates.customerType;
+      Object.assign(sanitizedUpdates, customerTypeUpdate(updates.customerType));
     }
     if (updates.defaultMargin !== undefined) {
       sanitizedUpdates.defaultMargin = normalizeDecimalString(updates.defaultMargin, "0");

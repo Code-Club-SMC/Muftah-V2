@@ -4,8 +4,8 @@ import { entityRecipeRates } from "@/db/schemas/sales-erp-schema";
 import { recipes } from "@/db/schemas/inventory-schema";
 import { eq, and, desc } from "drizzle-orm";
 import { z } from "zod";
-import { createId } from "@paralleldrive/cuid2";
 import { GENERAL_RECIPE_RATE_ENTITY_ID } from "@/lib/sales/entity-recipe-rate-config";
+import { removeRateCore, saveRateCore } from "@/lib/sales/rate-groups.server";
 import {
   requireSalesConfigViewMiddleware,
   requireSalesConfigManageMiddleware,
@@ -16,10 +16,12 @@ import {
 // ENTITY RECIPE RATES
 // Polymorphic per-entity carton pricing for distributors, order bookers,
 // and general walk-in invoices.
-// entityType ∈ {'distributor', 'order_booker', 'general'}.
+// entityType ∈ {'distributor', 'distributor_group', 'order_booker', 'general'}.
+// A group's rates are copied to its members' 'distributor' rows, so price lookups
+// never need to know about groups.
 // ═══════════════════════════════════════════════════════════════════════════
 
-const entityTypeSchema = z.enum(["distributor", "order_booker", "general"]);
+const entityTypeSchema = z.enum(["distributor", "distributor_group", "order_booker", "general"]);
 
 export const getEntityRecipeRatesFn = createServerFn()
   .middleware([requireSalesConfigViewMiddleware])
@@ -147,40 +149,13 @@ export const upsertEntityRecipeRateFn = createServerFn()
     }
 
     const updatedById = context.authContext?.session?.user?.id ?? null;
-    const existing = await db.query.entityRecipeRates.findFirst({
-      where: and(
-        eq(entityRecipeRates.entityType, data.entityType),
-        eq(entityRecipeRates.entityId, data.entityId),
-        eq(entityRecipeRates.recipeId, data.recipeId),
-      ),
-    });
-    if (existing) {
-      await db
-        .update(entityRecipeRates)
-        .set({
-          pricePerCarton: data.pricePerCarton.toString(),
-          updatedById,
-          updatedAt: new Date(),
-        })
-        .where(eq(entityRecipeRates.id, existing.id));
-      return { id: existing.id, created: false };
-    }
-    const id = createId();
-    await db.insert(entityRecipeRates).values({
-      id,
-      entityType: data.entityType,
-      entityId: data.entityId,
-      recipeId: data.recipeId,
-      pricePerCarton: data.pricePerCarton.toString(),
-      updatedById,
-    });
-    return { id, created: true };
+    return await db.transaction((tx) => saveRateCore(tx, data, updatedById));
   });
 
 export const deleteEntityRecipeRateFn = createServerFn()
   .middleware([requireSalesConfigManageMiddleware])
   .inputValidator((input: any) => z.object({ id: z.string() }).parse(input))
   .handler(async ({ data }) => {
-    await db.delete(entityRecipeRates).where(eq(entityRecipeRates.id, data.id));
+    await db.transaction((tx) => removeRateCore(tx, data.id));
     return { success: true };
   });
