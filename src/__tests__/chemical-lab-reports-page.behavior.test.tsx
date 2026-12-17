@@ -3,6 +3,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChemicalLabReportsContainer } from "@/components/inventory/lab-reports/chemical-lab-reports-container";
@@ -80,7 +81,11 @@ describe("chemical lab reports page", () => {
       .map((button) => button.textContent ?? "");
     expect(names[0]).toContain("Soda");
     fireEvent.click(screen.getByRole("button", { name: /Soda/ }));
-    expect(screen.getByRole("button", { name: "Create report" })).toBeTruthy();
+    const panel = screen.getByRole("dialog", { name: "Soda" });
+    expect(within(panel).getByRole("button", { name: "Create report" })).toBeTruthy();
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: /Soda/ })).toBeTruthy();
   });
 
   it("does not offer changes to people who can only view", () => {

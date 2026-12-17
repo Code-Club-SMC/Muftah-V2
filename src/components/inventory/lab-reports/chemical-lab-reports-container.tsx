@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { ResponsiveSheet } from "@/components/custom/responsive-sheet";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -114,28 +115,22 @@ export function ChemicalLabReportsContainer() {
           </div>
         </CardContent>
       </Card>
-      {selected ? (
-        <section
-          aria-label={`Lab reports for ${selected.name}`}
-          className="flex flex-col gap-3"
+      {/* A side panel, so the reports are in view and the list keeps its place. */}
+      {selected && (
+        <ResponsiveSheet
+          open
+          onOpenChange={(open) => {
+            if (!open) setSelectedId(null);
+          }}
+          title={selected.name}
+          description="Each purchase of a chemical has its own report."
+          bodyClassName="overflow-y-auto"
         >
-          <h2 className="text-lg font-medium">{selected.name}</h2>
           <LabReportsList
             chemicalId={selected.id}
             chemicalName={selected.name}
           />
-        </section>
-      ) : (
-        visible.length > 0 && (
-          <Empty>
-            <EmptyHeader>
-              <EmptyTitle>Choose a chemical to open its lab reports</EmptyTitle>
-              <EmptyDescription>
-                Each purchase of a chemical has its own report.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
-        )
+        </ResponsiveSheet>
       )}
     </div>
   );
