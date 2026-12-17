@@ -47,6 +47,9 @@ export function packsWeightKg(packs: string, gramsPerShopper: string | null) {
   }
 }
 
+// Loss must stand out from the grey helper text around it.
+export const LOSS_STYLE = "w-fit rounded-md border border-destructive bg-destructive/10 px-3 py-1 font-bold tabular-nums text-destructive";
+
 export function MaterialUseRow({ name, unit, measuredInKg, needed, gramsPerShopper, value, onChange, disabled }: RowInput & { unit: string; onChange: (value: MaterialUseDraft) => void; disabled: boolean }) {
   const current = value ?? emptyMaterialUse();
   let pieces: ReturnType<typeof piecesUse> | null = null;
@@ -66,7 +69,7 @@ export function MaterialUseRow({ name, unit, measuredInKg, needed, gramsPerShopp
           </>
         )}
       </div>
-      {lost && <p className="text-sm text-muted-foreground">{`Loss ${count(Number(pieces!.loss))} ${unit}`}</p>}
+      {lost && <p className={`${LOSS_STYLE} text-lg`}>{`Loss ${count(Number(pieces!.loss))} ${unit}`}</p>}
       {pieces && new Big(pieces.short).gt(0) && (
         <p className="text-sm text-amber-600">{`Fewer than needed. Stock takes ${count(Number(needed))} ${unit}.`}</p>
       )}

@@ -4,7 +4,7 @@ import { Input } from "@/components/ui/input";
 import { MAX_FILM_ROLLS, filmRollUse } from "@/lib/production/film-rolls";
 import { lotDateLabel, type LotBalance } from "@/lib/inventory/material-lots";
 import { rollLotPicks } from "@/lib/production/film-roll-lot";
-import { packsWeightKg } from "./material-use-row";
+import { LOSS_STYLE, packsWeightKg } from "./material-use-row";
 import { effectiveRolls, emptyFilmRoll, rollsInput, type FilmRollDraft, type OpenRoll } from "./packing-draft";
 
 const count = (value: number) => value.toLocaleString("en-US");
@@ -72,7 +72,7 @@ export function FilmRollsEditor({ name, rolls: saved, totalPacks, gramsPerPack, 
                 value={roll.packs} onChange={(event) => change(index, { packs: event.target.value })} />
             )}
             {row && (
-              <span className="text-sm tabular-nums text-muted-foreground">
+              <span className={row.finished && new Big(row.lossKg).gt(0) ? `${LOSS_STYLE} text-base` : "text-sm tabular-nums text-muted-foreground"}>
                 {row.finished ? `Loss ${row.lossKg} kg` : `Left ${row.leftKg} kg`}
               </span>
             )}
