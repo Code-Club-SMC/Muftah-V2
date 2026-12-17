@@ -327,31 +327,6 @@ describe("batch packing operator form", () => {
     expect(screen.getByText("Total 2 of 2 pcs ✓")).toBeTruthy();
   });
 
-  it("calculates whole packs from kg and shows the powder remainder", async () => {
-    mocks.context.mockResolvedValue({
-      ...context(),
-      formats: [format("test", "300g pack", "300", 20)],
-    });
-    mount();
-    await add("test");
-    fireEvent.click(screen.getByRole("radio", { name: "Calculate from kg" }));
-    count("Amount to calculate (kg)", "100");
-    fireEvent.click(
-      screen.getByRole("button", { name: "Calculate pack counts" }),
-    );
-    expect(
-      await screen.findByText(/333 whole packs\. 0.1 kg remains/),
-    ).toBeTruthy();
-    expect(
-      (screen.getByLabelText("300g pack: Full cartons") as HTMLInputElement)
-        .value,
-    ).toBe("16");
-    expect(
-      (screen.getByLabelText("300g pack: Loose packs") as HTMLInputElement)
-        .value,
-    ).toBe("13");
-  });
-
   it("keeps loose packs loose even above carton capacity and blocks overdraw", async () => {
     mount();
     await add("100");

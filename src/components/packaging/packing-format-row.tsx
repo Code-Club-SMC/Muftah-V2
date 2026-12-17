@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 import Big from "big.js";
 import {
   Card,
@@ -18,8 +18,6 @@ import {
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { getFillPerContainer } from "@/lib/production/packaging-quantity";
 import { calculatePackingLine } from "@/lib/production/batch-packing";
 import { packingLineInput, type PackingDraftLine } from "./packing-draft";
 
@@ -52,13 +50,6 @@ export function PackingFormatRow({
   // Film rolls for this format, shown first in the card.
   children?: ReactNode;
 }) {
-  const [mode, setMode] = useState("counts");
-  const [weight, setWeight] = useState("");
-  const [weightNote, setWeightNote] = useState("");
-  const [weightError, setWeightError] = useState("");
-  const [distribution, setDistribution] = useState(
-    format.usesCartons ? "cartons" : "loose",
-  );
   const id = `packing-${format.id}`;
   let result: ReturnType<typeof calculatePackingLine> | undefined;
   let error = "";
@@ -77,50 +68,7 @@ export function PackingFormatRow({
   }
 
   function update(key: keyof PackingDraftLine, value: string) {
-    setWeightNote("");
     onChange({ ...line, [key]: value });
-  }
-
-  function applyWeight() {
-    try {
-      if (!/^\d+(\.\d{1,3})?$/.test(weight) || new Big(weight).lte(0)) {
-        throw new Error(
-          `Enter a positive ${bulkUnit} amount, with up to 3 decimal places.`,
-        );
-      }
-      const fill = getFillPerContainer(
-        format.fillAmount,
-        format.fillUnit,
-        bulkUnit,
-      );
-      const packs = new Big(weight)
-        .div(fill)
-        .round(0, Big.roundDown)
-        .toNumber();
-      if (!Number.isSafeInteger(packs) || packs < 1)
-        throw new Error("This amount is less than one full pack.");
-      const inCartons = distribution === "cartons" && format.usesCartons;
-      const full = inCartons
-        ? Math.floor(packs / format.containersPerCarton)
-        : 0;
-      onChange({
-        ...line,
-        fullCartons: String(full),
-        partialPacks: "",
-        loosePacks: String(packs - full * format.containersPerCarton),
-        actualBulk: "",
-        varianceReason: "",
-      });
-      const remainder = new Big(weight).minus(fill.times(packs));
-      setWeightNote(
-        `${packs.toLocaleString()} whole packs. ${remainder.toString()} ${bulkUnit} remains from this amount. Check these counts against the floor.`,
-      );
-      setWeightError("");
-    } catch (caught) {
-      setWeightError(
-        caught instanceof Error ? caught.message : "Check the amount.",
-      );
-    }
   }
 
   const countField = (
@@ -181,72 +129,6 @@ export function PackingFormatRow({
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {children}
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          value={mode}
-          disabled={disabled}
-          onValueChange={(value) => value && setMode(value)}
-          aria-label={`Entry method for ${format.name}`}
-        >
-          <ToggleGroupItem value="counts">Enter counts</ToggleGroupItem>
-          <ToggleGroupItem value="weight">
-            Calculate from {bulkUnit}
-          </ToggleGroupItem>
-        </ToggleGroup>
-        {mode === "weight" && (
-          <FieldGroup className="rounded-xl border border-dashed p-4">
-            <Field data-invalid={!!weightError}>
-              <FieldLabel htmlFor={`${id}-weight`}>
-                Amount to calculate ({bulkUnit})
-              </FieldLabel>
-              <Input
-                id={`${id}-weight`}
-                inputMode="decimal"
-                value={weight}
-                disabled={disabled}
-                className="h-12"
-                aria-invalid={!!weightError}
-                aria-describedby={
-                  weightError ? `${id}-weight-error` : undefined
-                }
-                onChange={(event) => setWeight(event.target.value)}
-              />
-              {weightError && (
-                <FieldError id={`${id}-weight-error`}>{weightError}</FieldError>
-              )}
-            </Field>
-            {format.usesCartons && (
-              <ToggleGroup
-                type="single"
-                variant="outline"
-                value={distribution}
-                disabled={disabled}
-                className="max-w-full flex-wrap gap-2"
-                aria-label={`Packing arrangement for ${format.name}`}
-                onValueChange={(value) => value && setDistribution(value)}
-              >
-                <ToggleGroupItem value="cartons">
-                  Full cartons + loose
-                </ToggleGroupItem>
-                <ToggleGroupItem value="loose">All loose packs</ToggleGroupItem>
-              </ToggleGroup>
-            )}
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={disabled}
-              onClick={applyWeight}
-            >
-              Calculate pack counts
-            </Button>
-            {weightNote && (
-              <p role="status" className="text-sm text-muted-foreground">
-                {weightNote}
-              </p>
-            )}
-          </FieldGroup>
-        )}
         <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           {format.usesCartons &&
             countField(
