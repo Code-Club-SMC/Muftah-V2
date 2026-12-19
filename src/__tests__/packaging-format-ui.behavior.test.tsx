@@ -262,6 +262,60 @@ describe("packaging format editor", () => {
     ).toBeTruthy();
     expect(mocks.create).not.toHaveBeenCalled();
   });
+  it("disables structural fields on locked formats and saves Tier 1 details even when formula/materials are unavailable", async () => {
+    const locked = {
+      ...saved,
+      formulaId: "archived-formula",
+      batchSize: "100.00",
+      batchUnit: "kg",
+      targetUnitsPerBatch: 400,
+      containerPackagingId: "out-of-stock-bag",
+      containerPackaging: { name: "Old bag" },
+      cartonPackagingId: "out-of-stock-box",
+      cartonPackaging: { name: "Old carton" },
+      isDefinitionLocked: true,
+      lockReason: "packing_jobs" as const,
+      packaging: [
+        {
+          packagingMaterialId: "out-of-stock-sticker",
+          quantityPerContainer: "1.000000",
+          usageBasis: "per_unit",
+          packagingMaterial: { name: "Old sticker" },
+        },
+      ],
+    };
+    const close = vi.fn();
+    mount(<CreateRecipeForm onOpenChange={close} initialRecipe={locked as any} />);
+    expect(await screen.findByText(/This packaging format has packing jobs/)).toBeTruthy();
+    expect((screen.getByLabelText("Product") as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Mixing formula") as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Content in one pack") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Unit") as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Pack material") as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Carton material") as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Packs in one full carton") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Add extra material" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Pack name") as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByLabelText("Low stock alert at (packs)") as HTMLInputElement).disabled).toBe(false);
+
+    change("Pack name", "Updated display name");
+    change("Low stock alert at (packs)", "15");
+    fireEvent.click(screen.getByRole("button", { name: "Review format details" }));
+    expect(screen.getByText(/Low stock alert: 15 packs/)).toBeTruthy();
+    expect(screen.getByText("Old bag")).toBeTruthy();
+    expect(screen.getByText("Old carton")).toBeTruthy();
+    expect(screen.getByText(/Old sticker/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save format details" }));
+    await waitFor(() => expect(close).toHaveBeenCalledWith(false));
+    expect(mocks.update.mock.calls[0][0].data).toMatchObject({
+      id: "r1",
+      name: "Updated display name",
+      minimumStockLevel: 15,
+      containerPackagingId: "out-of-stock-bag",
+      cartonPackagingId: "out-of-stock-box",
+      formulaId: "archived-formula",
+    });
+  });
 });
 describe("packaging format list", () => {
   it("shows decimal pack sizes and clears a no-match filter", async () => {
@@ -284,6 +338,13 @@ describe("packaging format list", () => {
       screen.queryByRole("button", { name: "New packaging format" }),
     ).toBeNull();
     expect(screen.queryByLabelText("Pack name")).toBeNull();
+  });
+  it("shows a lock badge and Edit details button on locked format cards", async () => {
+    mocks.recipes = [{ ...saved, isDefinitionLocked: true, lockReason: "finished_stock" }];
+    mount(<RecipesContainer />);
+    expect(await screen.findByText("Specs locked")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit details" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   });
   it("explains archival accurately before removing a used format", async () => {
     mount(<RecipesContainer />);

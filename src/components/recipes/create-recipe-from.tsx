@@ -33,6 +33,7 @@ import {
   getPackagingTarget,
 } from "@/lib/production/packaging-quantity";
 import { calculatePackingLine } from "@/lib/production/batch-packing";
+import { getPackagingFormatLockMessage } from "@/lib/production/packaging-format-lock";
 import {
   normalizePackagingUsageBasis,
   type PackagingUsageBasis,
@@ -108,6 +109,10 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [review, setReview] = useState<Payload | null>(null);
   const [serverError, setServerError] = useState("");
+  const isLocked = !!initialRecipe?.isDefinitionLocked;
+  const lockMessage = getPackagingFormatLockMessage(
+    initialRecipe?.lockReason ?? null,
+  );
   const pending = create.isPending || update.isPending;
   const formula = formulas.find(
     (row) => row.id === formulaId && row.productId === productId,
@@ -116,12 +121,20 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
     (row) => row.productId === productId,
   );
   const productName = products.find((row) => row.id === productId)?.name;
-  const packMaterial = materials.packagings.find(
-    (row) => row.id === containerId,
-  );
-  const cartonMaterial = materials.packagings.find(
-    (row) => row.id === cartonId,
-  );
+  const packMaterial =
+    materials.packagings.find((row) => row.id === containerId) ??
+    (initialRecipe?.containerPackagingId === containerId
+      ? initialRecipe.containerPackaging
+      : undefined);
+  const cartonMaterial =
+    materials.packagings.find((row) => row.id === cartonId) ??
+    (initialRecipe?.cartonPackagingId === cartonId
+      ? initialRecipe.cartonPackaging
+      : undefined);
+  const extraMaterialName = (id: string) =>
+    materials.packagings.find((material) => material.id === id)?.name ??
+    initialRecipe?.packaging?.find((row) => row.packagingMaterialId === id)
+      ?.packagingMaterial?.name;
   const control = (key: string) => ({
     id: key,
     "aria-invalid": !!errors[key],
@@ -153,6 +166,45 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
 
   function prepareReview() {
     setServerError("");
+    if (isLocked && initialRecipe) {
+      const trimmedName = name.trim();
+      const next: Record<string, string> = {};
+      if (!trimmedName) next.name = "Format name is required";
+      else if (trimmedName.length > 100)
+        next.name = "Format name must be 100 characters or less";
+      if (!/^\d+$/.test(minimum) || BigInt(minimum) > 2_147_483_647n)
+        next.minimumStockLevel = "Enter a whole number, zero or more.";
+      setErrors(next);
+      if (Object.keys(next).length) {
+        requestAnimationFrame(() =>
+          document.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(),
+        );
+        return;
+      }
+      const lockedPayload: Payload = {
+        productId: initialRecipe.productId,
+        formulaId: initialRecipe.formulaId ?? "",
+        name: trimmedName,
+        batchSize: initialRecipe.batchSize,
+        batchUnit: initialRecipe.batchUnit === "liters" ? "liters" : "kg",
+        fillAmount: plainNumber(initialRecipe.fillAmount),
+        fillUnit: (initialRecipe.fillUnit as Payload["fillUnit"]) ?? "g",
+        targetUnitsPerBatch: initialRecipe.targetUnitsPerBatch ?? 0,
+        containerType: "pack",
+        containerPackagingId: initialRecipe.containerPackagingId,
+        containersPerCarton: initialRecipe.containersPerCarton ?? 0,
+        cartonPackagingId: initialRecipe.cartonPackagingId ?? undefined,
+        minimumStockLevel: Number(minimum),
+        ingredients: [],
+        additionalPackaging: (initialRecipe.packaging ?? []).map((row) => ({
+          packagingMaterialId: row.packagingMaterialId,
+          quantityPerContainer: Number(row.quantityPerContainer),
+          usageBasis: normalizePackagingUsageBasis(row.usageBasis),
+        })),
+      };
+      setReview(lockedPayload);
+      return;
+    }
     const parsed = createRecipeSchema.safeParse({
       productId,
       formulaId,
@@ -270,13 +322,19 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
         <div>
           <h2 className="text-2xl font-semibold tracking-tight">
             {review
-              ? "Review packaging format"
+              ? isLocked
+                ? "Review format details"
+                : "Review packaging format"
               : initialRecipe
-                ? "Edit packaging format"
+                ? isLocked
+                  ? "Edit format details"
+                  : "Edit packaging format"
                 : "New packaging format"}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Set this up once. Operators choose it when packing a batch.
+            {isLocked
+              ? "Update the display name and low stock alert for this format."
+              : "Set this up once. Operators choose it when packing a batch."}
           </p>
         </div>
         <Button
@@ -291,8 +349,8 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
       {initialRecipe && (
         <Alert>
           <AlertDescription>
-            Formats already used for packing or stock cannot be changed. Create
-            a new format when the pack size or materials change.
+            {lockMessage ??
+              "Formats already used for packing or stock cannot be changed. Create a new format when the pack size or materials change."}
           </AlertDescription>
         </Alert>
       )}
@@ -323,11 +381,7 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
                 )}
                 {review.additionalPackaging.map((row) => (
                   <p key={row.packagingMaterialId}>
-                    {
-                      materials.packagings.find(
-                        (material) => material.id === row.packagingMaterialId,
-                      )?.name
-                    }
+                    {extraMaterialName(row.packagingMaterialId)}
                     : {row.quantityPerContainer}{" "}
                     {row.usageBasis === "per_carton"
                       ? "per carton"
@@ -335,8 +389,9 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
                   </p>
                 ))}
                 <p className="mt-3 text-muted-foreground">
-                  Saving a format does not produce stock. Record the actual
-                  packing on the completed batch.
+                  {isLocked
+                    ? `Low stock alert: ${review.minimumStockLevel} packs. Structural specs remain unchanged.`
+                    : "Saving a format does not produce stock. Record the actual packing on the completed batch."}
                 </p>
               </div>
             </CardContent>
@@ -351,7 +406,11 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
             </Button>
             <Button disabled={pending} onClick={save}>
               <Check data-icon="inline-start" />
-              {pending ? "Saving…" : "Save packaging format"}
+              {pending
+                ? "Saving…"
+                : isLocked
+                  ? "Save format details"
+                  : "Save packaging format"}
             </Button>
           </div>
         </>
@@ -364,6 +423,44 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
           }}
           className="flex flex-col gap-6"
         >
+          {isLocked && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Editable details</CardTitle>
+                <CardDescription>
+                  Changes here do not affect packing history, stock, or costs.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <FieldGroup className="grid gap-5 sm:grid-cols-[minmax(0,1fr)_14rem]">
+                  <SetupField id="name" label="Pack name" error={errors.name}>
+                    <Input
+                      {...control("name")}
+                      className="h-12"
+                      value={name}
+                      maxLength={100}
+                      placeholder="e.g. S-was Rs. 100 pack"
+                      onChange={(event) => setName(event.target.value)}
+                    />
+                  </SetupField>
+                  <SetupField
+                    id="minimumStockLevel"
+                    label="Low stock alert at (packs)"
+                    error={errors.minimumStockLevel}
+                    hint="Zero means no minimum stock target."
+                  >
+                    <Input
+                      {...control("minimumStockLevel")}
+                      className="h-12"
+                      inputMode="numeric"
+                      value={minimum}
+                      onChange={(event) => setMinimum(event.target.value)}
+                    />
+                  </SetupField>
+                </FieldGroup>
+              </CardContent>
+            </Card>
+          )}
           <Card>
             <CardHeader>
               <CardTitle>1. Choose the product</CardTitle>
@@ -381,6 +478,7 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
                   <NativeSelect
                     {...control("productId")}
                     className="w-full [&_select]:h-12"
+                    disabled={isLocked}
                     value={productId}
                     onChange={(event) => {
                       setProductId(event.target.value);
@@ -408,7 +506,7 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
                   <NativeSelect
                     {...control("formulaId")}
                     className="w-full [&_select]:h-12"
-                    disabled={!productId}
+                    disabled={isLocked || !productId}
                     value={formulaId}
                     onChange={(event) => {
                       setFormulaId(event.target.value);
@@ -447,16 +545,18 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
             </CardHeader>
             <CardContent>
               <FieldGroup>
-                <SetupField id="name" label="Pack name" error={errors.name}>
-                  <Input
-                    {...control("name")}
-                    className="h-12"
-                    value={name}
-                    maxLength={100}
-                    placeholder="e.g. S-was Rs. 100 pack"
-                    onChange={(event) => setName(event.target.value)}
-                  />
-                </SetupField>
+                {!isLocked && (
+                  <SetupField id="name" label="Pack name" error={errors.name}>
+                    <Input
+                      {...control("name")}
+                      className="h-12"
+                      value={name}
+                      maxLength={100}
+                      placeholder="e.g. S-was Rs. 100 pack"
+                      onChange={(event) => setName(event.target.value)}
+                    />
+                  </SetupField>
+                )}
                 <div className="grid gap-5 sm:grid-cols-2">
                   <SetupField
                     id="fillAmount"
@@ -468,6 +568,7 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
                       className="h-12"
                       inputMode="decimal"
                       placeholder="e.g. 250"
+                      disabled={isLocked}
                       value={fillAmount}
                       onChange={(event) => setFillAmount(event.target.value)}
                     />
@@ -480,6 +581,7 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
                     <NativeSelect
                       {...control("fillUnit")}
                       className="w-full [&_select]:h-12"
+                      disabled={isLocked}
                       value={fillUnit}
                       onChange={(event) => setFillUnit(event.target.value)}
                     >
@@ -499,10 +601,16 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
                   <NativeSelect
                     {...control("containerPackagingId")}
                     className="w-full [&_select]:h-12"
+                    disabled={isLocked}
                     value={containerId}
                     onChange={(event) => setContainerId(event.target.value)}
                   >
                     <option value="">Select pack material…</option>
+                    {containerId &&
+                      !materials.packagings.some((row) => row.id === containerId) &&
+                      packMaterial && (
+                        <option value={containerId}>{packMaterial.name}</option>
+                      )}
                     {materials.packagings
                       .filter(
                         (row) =>
@@ -532,9 +640,10 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
               <ToggleGroup
                 type="single"
                 variant="outline"
+                disabled={isLocked}
                 value={usesCartons ? "cartons" : "loose"}
                 onValueChange={(value) => {
-                  if (value) setUsesCartons(value === "cartons");
+                  if (!isLocked && value) setUsesCartons(value === "cartons");
                 }}
                 aria-label="Carton setup"
                 className="flex-wrap"
@@ -556,10 +665,16 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
                     <NativeSelect
                       {...control("cartonPackagingId")}
                       className="w-full [&_select]:h-12"
+                      disabled={isLocked}
                       value={cartonId}
                       onChange={(event) => setCartonId(event.target.value)}
                     >
                       <option value="">Select carton…</option>
+                      {cartonId &&
+                        !materials.packagings.some((row) => row.id === cartonId) &&
+                        cartonMaterial && (
+                          <option value={cartonId}>{cartonMaterial.name}</option>
+                        )}
                       {materials.packagings
                         .filter(
                           (row) => row.type === "master" || row.id === cartonId,
@@ -582,6 +697,7 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
                       className="h-12"
                       inputMode="numeric"
                       placeholder="e.g. 40"
+                      disabled={isLocked}
                       value={capacity}
                       onChange={(event) => setCapacity(event.target.value)}
                     />
@@ -593,13 +709,15 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
           <details
             className="rounded-xl border p-5"
             open={
-              errors.additionalPackaging || errors.minimumStockLevel
+              errors.additionalPackaging || (!isLocked && errors.minimumStockLevel)
                 ? true
                 : undefined
             }
           >
             <summary className="cursor-pointer font-medium">
-              Optional: labels, caps and stock alert
+              {isLocked
+                ? "Extra materials (locked)"
+                : "Optional: labels, caps and stock alert"}
             </summary>
             <FieldGroup className="mt-5">
               <p className="text-sm text-muted-foreground">
@@ -615,6 +733,7 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
                     <NativeSelect
                       id={`extra-${index}`}
                       className="w-full [&_select]:h-12"
+                      disabled={isLocked}
                       value={row.packagingMaterialId}
                       onChange={(event) =>
                         setExtras(
@@ -630,6 +749,15 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
                       }
                     >
                       <option value="">Select material…</option>
+                      {row.packagingMaterialId &&
+                        !materials.packagings.some(
+                          (material) => material.id === row.packagingMaterialId,
+                        ) &&
+                        extraMaterialName(row.packagingMaterialId) && (
+                          <option value={row.packagingMaterialId}>
+                            {extraMaterialName(row.packagingMaterialId)}
+                          </option>
+                        )}
                       {materials.packagings.map((material) => (
                         <option key={material.id} value={material.id}>
                           {material.name}
@@ -642,6 +770,7 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
                       id={`quantity-${index}`}
                       className="h-12"
                       inputMode="decimal"
+                      disabled={isLocked}
                       value={row.quantity}
                       onChange={(event) =>
                         setExtras(
@@ -658,6 +787,7 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
                     <NativeSelect
                       id={`basis-${index}`}
                       className="w-full [&_select]:h-12"
+                      disabled={isLocked}
                       value={row.usageBasis}
                       onChange={(event) =>
                         setExtras(
@@ -680,6 +810,7 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
                   <Button
                     type="button"
                     variant="outline"
+                    disabled={isLocked}
                     aria-label={`Remove extra material ${index + 1}`}
                     onClick={() =>
                       setExtras(extras.filter((_, i) => i !== index))
@@ -697,6 +828,7 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
               <Button
                 type="button"
                 variant="outline"
+                disabled={isLocked}
                 className="self-start"
                 onClick={() =>
                   setExtras([
@@ -712,20 +844,22 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
                 <Plus data-icon="inline-start" />
                 Add extra material
               </Button>
-              <SetupField
-                id="minimumStockLevel"
-                label="Low stock alert at (packs)"
-                error={errors.minimumStockLevel}
-                hint="Zero means no minimum stock target."
-              >
-                <Input
-                  {...control("minimumStockLevel")}
-                  className="h-12 max-w-48"
-                  inputMode="numeric"
-                  value={minimum}
-                  onChange={(event) => setMinimum(event.target.value)}
-                />
-              </SetupField>
+              {!isLocked && (
+                <SetupField
+                  id="minimumStockLevel"
+                  label="Low stock alert at (packs)"
+                  error={errors.minimumStockLevel}
+                  hint="Zero means no minimum stock target."
+                >
+                  <Input
+                    {...control("minimumStockLevel")}
+                    className="h-12 max-w-48"
+                    inputMode="numeric"
+                    value={minimum}
+                    onChange={(event) => setMinimum(event.target.value)}
+                  />
+                </SetupField>
+              )}
             </FieldGroup>
           </details>
           <Card>
@@ -753,7 +887,7 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
           )}
           <div className="sticky bottom-0 flex justify-end border-t bg-background py-4">
             <Button type="submit" className="h-12 px-6">
-              Review packaging format
+              {isLocked ? "Review format details" : "Review packaging format"}
             </Button>
           </div>
         </form>

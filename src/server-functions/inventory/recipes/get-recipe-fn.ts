@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { recipes } from "@/db/schemas/inventory-schema";
 import { requireManufacturingViewMiddleware } from "@/lib/middlewares";
+import { getPackagingFormatLocks } from "@/lib/production/packaging-format-lock.server";
 
 export const getRecipesFn = createServerFn()
   .middleware([requireManufacturingViewMiddleware])
@@ -26,5 +27,16 @@ export const getRecipesFn = createServerFn()
       },
     });
 
-    return results;
+    const locks = await getPackagingFormatLocks(
+      db,
+      results.map((row) => row.id),
+    );
+
+    return results.map((row) => {
+      const lock = locks.get(row.id) ?? {
+        isDefinitionLocked: false,
+        lockReason: null,
+      };
+      return { ...row, ...lock };
+    });
   });

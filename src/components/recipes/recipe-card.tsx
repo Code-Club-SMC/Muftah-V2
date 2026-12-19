@@ -44,9 +44,14 @@ export const RecipeCard = ({
         <CardHeader>
           <div className="flex flex-wrap items-start justify-between gap-2">
             <CardTitle className="break-words text-lg">{recipe.name}</CardTitle>
-            {!recipe.formulaId && (
-              <Badge variant="outline">Needs a formula</Badge>
-            )}
+            <div className="flex flex-wrap gap-1.5">
+              {recipe.isDefinitionLocked && (
+                <Badge variant="outline">Specs locked</Badge>
+              )}
+              {!recipe.formulaId && (
+                <Badge variant="outline">Needs a formula</Badge>
+              )}
+            </div>
           </div>
           <CardDescription>{recipe.product.name}</CardDescription>
         </CardHeader>
@@ -88,7 +93,7 @@ export const RecipeCard = ({
           {canManage && (
             <>
               <Button variant="outline" onClick={onEdit}>
-                Edit
+                {recipe.isDefinitionLocked ? "Edit details" : "Edit"}
               </Button>
               <Button
                 variant="ghost"

@@ -8,8 +8,10 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { useViewerAccess } from "@/hooks/use-viewer-access";
 import { hasPermission } from "@/lib/rbac";
+import { getPackagingFormatLockMessage } from "@/lib/production/packaging-format-lock";
 import type { getRecipeFn } from "@/server-functions/inventory/recipes/get-single-recipe-fn";
 import { normalizePackagingUsageBasis } from "@/lib/recipe-packaging";
 
@@ -33,9 +35,14 @@ export const RecipeDetailView = ({ recipe }: { recipe: Recipe }) => {
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-sm text-muted-foreground">{recipe.product.name}</p>
-          <h1 className="mt-1 break-words text-3xl font-semibold tracking-tight">
-            {recipe.name}
-          </h1>
+          <div className="mt-1 flex flex-wrap items-center gap-3">
+            <h1 className="break-words text-3xl font-semibold tracking-tight">
+              {recipe.name}
+            </h1>
+            {recipe.isDefinitionLocked && (
+              <Badge variant="outline">Specs locked</Badge>
+            )}
+          </div>
         </div>
         {canManage && recipe.isActive && (
           <Button
@@ -46,10 +53,17 @@ export const RecipeDetailView = ({ recipe }: { recipe: Recipe }) => {
               })
             }
           >
-            Edit format
+            {recipe.isDefinitionLocked ? "Edit details" : "Edit format"}
           </Button>
         )}
       </header>
+      {recipe.isActive && recipe.isDefinitionLocked && (
+        <Alert>
+          <AlertDescription>
+            {getPackagingFormatLockMessage(recipe.lockReason)}
+          </AlertDescription>
+        </Alert>
+      )}
       {!recipe.isActive && (
         <Alert>
           <AlertDescription>

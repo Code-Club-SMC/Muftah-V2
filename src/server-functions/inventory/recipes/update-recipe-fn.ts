@@ -13,6 +13,10 @@ import { and, eq, gt, inArray, or } from "drizzle-orm";
 import { normalizePackagingUsageBasis } from "@/lib/recipe-packaging";
 import { estimateFormat } from "@/lib/production/cost-estimate";
 import { getPackagingTarget } from "@/lib/production/packaging-quantity";
+import {
+  hasAdditionalPackagingChanged,
+  hasPackagingScalarDefinitionChanged,
+} from "@/lib/production/packaging-format-lock";
 import { formulaIngredients, formulas, packagingAllocations } from "@/db/schemas/production-schema";
 
 export const updateRecipeFn = createServerFn({ method: "POST" })
@@ -22,12 +26,53 @@ export const updateRecipeFn = createServerFn({ method: "POST" })
     return await db.transaction(async (tx) => {
       const [existing] = await tx.select().from(recipes).where(eq(recipes.id, data.id)).for("update");
       if (!existing) throw new Error("Packaging Format not found");
-      const allocation = await tx.query.packagingAllocations.findFirst({
-        where: (allocation, { and, eq, ne }) => and(eq(allocation.recipeId, data.id), ne(allocation.status, "cancelled")),
-      });
-      if (allocation) throw new Error("This packaging format has packing jobs. Create a new packaging format to change its packaging definition");
-      const stock = await tx.query.finishedGoodsStock.findFirst({ where: and(eq(finishedGoodsStock.recipeId, data.id), or(gt(finishedGoodsStock.quantityCartons, 0), gt(finishedGoodsStock.quantityContainers, 0), gt(finishedGoodsStock.quantityOutsidePacks, 0))) });
-      if (stock) throw new Error("This packaging format has finished stock. Create a new format to change its packaging definition");
+      const [allocation, stock] = await Promise.all([
+        tx.query.packagingAllocations.findFirst({
+          where: (allocation, { and, eq, ne }) => and(eq(allocation.recipeId, data.id), ne(allocation.status, "cancelled")),
+        }),
+        tx.query.finishedGoodsStock.findFirst({
+          where: and(
+            eq(finishedGoodsStock.recipeId, data.id),
+            or(
+              gt(finishedGoodsStock.quantityCartons, 0),
+              gt(finishedGoodsStock.quantityContainers, 0),
+              gt(finishedGoodsStock.quantityOutsidePacks, 0),
+            ),
+          ),
+        }),
+      ]);
+      if (allocation || stock) {
+        const refuseLockedEdit = () => {
+          if (allocation) {
+            throw new Error("This packaging format has packing jobs. Create a new packaging format to change its packaging definition");
+          }
+          throw new Error("This packaging format has finished stock. Create a new format to change its packaging definition");
+        };
+        if (hasPackagingScalarDefinitionChanged(existing, { ...data, formulaId: data.formulaId ?? existing.formulaId })) {
+          refuseLockedEdit();
+        }
+        const existingExtras = await tx
+          .select({
+            packagingMaterialId: recipePackaging.packagingMaterialId,
+            quantityPerContainer: recipePackaging.quantityPerContainer,
+            usageBasis: recipePackaging.usageBasis,
+          })
+          .from(recipePackaging)
+          .where(eq(recipePackaging.recipeId, data.id));
+        if (hasAdditionalPackagingChanged(existingExtras, data.additionalPackaging ?? [])) {
+          refuseLockedEdit();
+        }
+        // Tier 1: only name and low stock alert are safe to edit on locked formats.
+        const [updated] = await tx
+          .update(recipes)
+          .set({
+            name: data.name,
+            minimumStockLevel: data.minimumStockLevel || 0,
+          })
+          .where(eq(recipes.id, data.id))
+          .returning();
+        return updated;
+      }
       const formulaId = data.formulaId ?? existing.formulaId;
       const [linkedFormula] = await tx.select().from(formulas).where(eq(formulas.id, formulaId)).for("share");
       if (!linkedFormula || !linkedFormula.isActive || linkedFormula.productId !== data.productId) {

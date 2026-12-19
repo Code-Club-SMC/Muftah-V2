@@ -25,6 +25,11 @@ vi.mock("@tanstack/react-start", () => ({
 
 import { createRecipeFn } from "@/server-functions/inventory/recipes/create-recipe-fn";
 import { updateRecipeFn } from "@/server-functions/inventory/recipes/update-recipe-fn";
+import {
+  hasAdditionalPackagingChanged,
+  hasPackagingDefinitionChanged,
+  hasPackagingScalarDefinitionChanged,
+} from "@/lib/production/packaging-format-lock";
 
 const valid = {
   id: "format-1",
@@ -120,5 +125,154 @@ describe("packaging format server guards", () => {
   it("retains finished-stock refusal", async () => {
     mockTransaction("kg", "100", undefined, { quantityOutsidePacks: 1 });
     await expect(invoke(updateRecipeFn)).rejects.toThrow("finished stock");
+  });
+
+  it("allows Tier 1 name and low stock alert edits on locked formats without touching definition or extras", async () => {
+    const existingRow = {
+      id: "format-1",
+      productId: "product-1",
+      formulaId: "formula-1",
+      name: "Old pouch name",
+      batchSize: "100.00",
+      batchUnit: "kg",
+      fillAmount: "250.000",
+      fillUnit: "g",
+      containerType: "pack",
+      containerPackagingId: "pouch",
+      containersPerCarton: 20,
+      cartonPackagingId: "carton",
+      minimumStockLevel: 0,
+      isActive: true,
+    };
+    const existingExtras = [
+      { packagingMaterialId: "label", quantityPerContainer: "1.000000", usageBasis: "per_unit" },
+    ];
+    const returned = { ...existingRow, name: "Renamed pouch", minimumStockLevel: 25 };
+    const returning = vi.fn(async () => [returned]);
+    const set = vi.fn(() => ({ where: () => ({ returning }) }));
+    const update = vi.fn(() => ({ set }));
+    const del = vi.fn();
+    const insert = vi.fn();
+    const lock = vi.fn(async () => [existingRow]);
+    const select = vi.fn((cols?: unknown) => ({
+      from: () => ({
+        where: () => (cols ? Promise.resolve(existingExtras) : { for: lock }),
+      }),
+    }));
+    const tx = {
+      select,
+      update,
+      delete: del,
+      insert,
+      query: {
+        packagingAllocations: { findFirst: vi.fn(async () => ({ id: "job-1" })) },
+        finishedGoodsStock: { findFirst: vi.fn(async () => ({ quantityCartons: 2 })) },
+      },
+    };
+    mocks.transaction.mockImplementationOnce(async (handler) => handler(tx));
+
+    const result = await invoke(updateRecipeFn, {
+      ...valid,
+      name: "  Renamed pouch  ",
+      minimumStockLevel: 25,
+    });
+
+    expect(result).toEqual(returned);
+    expect(lock).toHaveBeenCalledWith("update");
+    expect(set).toHaveBeenCalledWith({ name: "Renamed pouch", minimumStockLevel: 25 });
+    expect(del).not.toHaveBeenCalled();
+    expect(insert).not.toHaveBeenCalled();
+  });
+
+  it("refuses extra packaging changes on locked formats", async () => {
+    const existingRow = {
+      id: "format-1",
+      productId: "product-1",
+      formulaId: "formula-1",
+      name: "Small pouch",
+      batchSize: "100.00",
+      batchUnit: "kg",
+      fillAmount: "250.000",
+      fillUnit: "g",
+      containerType: "pack",
+      containerPackagingId: "pouch",
+      containersPerCarton: 20,
+      cartonPackagingId: "carton",
+      minimumStockLevel: 0,
+      isActive: true,
+    };
+    const existingExtras = [
+      { packagingMaterialId: "label", quantityPerContainer: "2.000000", usageBasis: "per_unit" },
+    ];
+    const update = vi.fn();
+    const select = vi.fn((cols?: unknown) => ({
+      from: () => ({
+        where: () => (cols ? Promise.resolve(existingExtras) : { for: vi.fn(async () => [existingRow]) }),
+      }),
+    }));
+    const tx = {
+      select,
+      update,
+      query: {
+        packagingAllocations: { findFirst: vi.fn(async () => ({ id: "job-1" })) },
+        finishedGoodsStock: { findFirst: vi.fn(async () => undefined) },
+      },
+    };
+    mocks.transaction.mockImplementationOnce(async (handler) => handler(tx));
+
+    await expect(invoke(updateRecipeFn, valid)).rejects.toThrow("packing jobs");
+    expect(update).not.toHaveBeenCalled();
+  });
+});
+
+describe("packaging format definition comparison", () => {
+  const base = {
+    productId: "product-1",
+    formulaId: "formula-1",
+    fillAmount: "0.250",
+    fillUnit: "kg",
+    containerType: "pack",
+    containerPackagingId: "pouch",
+    cartonPackagingId: "carton",
+    containersPerCarton: 20,
+  };
+
+  it("treats equivalent decimals, _none/null cartons, and reordered extras as unchanged", () => {
+    expect(
+      hasPackagingScalarDefinitionChanged(base, {
+        ...base,
+        fillAmount: "0.25",
+      }),
+    ).toBe(false);
+    expect(
+      hasPackagingScalarDefinitionChanged(
+        { ...base, cartonPackagingId: null, containersPerCarton: 0 },
+        { ...base, cartonPackagingId: "_none", containersPerCarton: 0 },
+      ),
+    ).toBe(false);
+    expect(
+      hasAdditionalPackagingChanged(
+        [
+          { packagingMaterialId: "b", quantityPerContainer: "1.500000", usageBasis: "per_carton" },
+          { packagingMaterialId: "a", quantityPerContainer: "1.000000", usageBasis: "per_unit" },
+        ],
+        [
+          { packagingMaterialId: "a", quantityPerContainer: 1, usageBasis: "per_unit" },
+          { packagingMaterialId: "b", quantityPerContainer: 1.5, usageBasis: "per_carton" },
+        ],
+      ),
+    ).toBe(false);
+  });
+
+  it("detects any scalar or extra material change", () => {
+    expect(hasPackagingDefinitionChanged(base, [], { ...base, containersPerCarton: 24, additionalPackaging: [] })).toBe(true);
+    expect(hasPackagingDefinitionChanged(base, [], { ...base, containerPackagingId: "bag", additionalPackaging: [] })).toBe(true);
+    expect(
+      hasPackagingDefinitionChanged(
+        base,
+        [{ packagingMaterialId: "label", quantityPerContainer: "1", usageBasis: "per_unit" }],
+        { ...base, additionalPackaging: [{ packagingMaterialId: "label", quantityPerContainer: 1, usageBasis: "per_carton" }] },
+      ),
+    ).toBe(true);
   });
 });

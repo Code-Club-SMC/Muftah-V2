@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { recipes } from "@/db/schemas/inventory-schema";
 import { withLiveEstimates } from "@/lib/production/cost-estimate.server";
+import { getPackagingFormatLocks } from "@/lib/production/packaging-format-lock.server";
 import { requireManufacturingViewMiddleware } from "@/lib/middlewares";
 import { z } from "zod";
 
@@ -38,6 +39,13 @@ export const getRecipeFn = createServerFn()
       throw new Error("Packaging Format not found");
     }
 
-    const [live] = await withLiveEstimates(db, [result]);
-    return live;
+    const [[live], locks] = await Promise.all([
+      withLiveEstimates(db, [result]),
+      getPackagingFormatLocks(db, [result.id]),
+    ]);
+    const lock = locks.get(result.id) ?? {
+      isDefinitionLocked: false,
+      lockReason: null,
+    };
+    return { ...live, ...lock };
   });
