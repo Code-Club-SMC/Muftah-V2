@@ -59,6 +59,7 @@ export const packingSubmissionSchema = z.object({
       materialLotPicksSchema.extend({
         taken: z.string().optional(),
         rolls: z.array(filmRollInputSchema).optional(),
+        byCount: z.boolean().optional(),
         reason: z.enum(reasonCodes(PACKING_REASONS)).optional(),
         note: z.string().optional(),
       }),
@@ -81,6 +82,8 @@ export const packingDraftSchema = z.object({
       reason: z.string().default(""),
       note: z.string().default(""),
       rolls: z.array(filmRollDraftSchema).default([]),
+      // KG packaging used by count instead of on a reel. Older drafts are reels.
+      byCount: z.boolean().optional(),
     }))
     .default({}),
   // Drafts saved before lots existed have no picks.

@@ -9,7 +9,7 @@ import { calculatePackingLine, packingBulk, packingMaterialNeeds } from "@/lib/p
 import { lotPickSchema, materialLotPicksSchema } from "@/lib/inventory/material-lots";
 import { listLotBalances, lockMaterialStock, takeLotPicks } from "@/lib/inventory/material-lots.server";
 import { packagingUnit } from "@/lib/inventory/material-units";
-import { PACKING_REASONS, POWDER_LOSS_REASONS, checkReason, checkTakenPieces, piecesUse, reasonCodes } from "@/lib/production/material-use";
+import { PACKING_REASONS, POWDER_LOSS_REASONS, checkKgPieces, checkReason, checkTakenPieces, kgPiecesUse, piecesUse, reasonCodes } from "@/lib/production/material-use";
 import { MAX_FILM_ROLLS, filmRollInputSchema, filmRollUse } from "@/lib/production/film-rolls";
 import { rollLotPicks } from "@/lib/production/film-roll-lot";
 import { lockFinishedGoods } from "@/lib/production/finished-goods-lock.server";
@@ -21,10 +21,13 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 // Counted packaging: taken is the count the operator took. It is always required.
 // Film in KG: the rolls, roll 1 being the open roll on the machine when there is one. Film sends no picks:
 // a new roll leaves stock whole, oldest stock first.
+// KG packaging by count (byCount): taken is the whole pieces taken; their weight leaves stock, oldest stock first.
+// It sends no picks and leaves any open roll of the same material on the machine.
 export const packingMaterialUseSchema = materialLotPicksSchema.extend({
   picks: z.array(lotPickSchema).max(50),
   taken: z.string().trim().regex(/^(?:\d+(?:\.\d{1,3})?)?$/, "Use a number with up to 3 decimals").optional(),
   rolls: z.array(filmRollInputSchema).max(MAX_FILM_ROLLS).optional(),
+  byCount: z.boolean().optional(),
   reason: z.enum(reasonCodes(PACKING_REASONS)).optional(),
   note: z.string().trim().max(500).optional(),
 });
@@ -140,10 +143,14 @@ export async function recordBatchPackingCore(tx: Tx, input: BatchPackingInput, a
     let extra: Big;
     let taken: string | null = null;
     let film: ReturnType<typeof filmRollUse> | null = null;
+    // Shoppers for the loss report: film, and KG packaging used by count.
+    let shoppers: { expected: number; actual: number; loss: number } | null = null;
+    let lostPieces = false;
     // What this packing is charged, per lot, before it is shared between formats.
     let picked: { lotId: string; quantity: string; unitPrice: string; totalCost: string }[];
     let extraCost = new Big(0);
-    if (material.measuredInKg) {
+    if (chosen.byCount && !material.measuredInKg) throw new Error(`${material.name} is counted already: it has no reel or count choice`);
+    if (material.measuredInKg && !chosen.byCount) {
       // The film's open roll on this floor, if any, must be continued as roll 1. Its kg left can't be typed.
       const [open] = await tx.select().from(filmRolls)
         .where(and(eq(filmRolls.warehouseId, run.warehouseId), eq(filmRolls.materialId, materialId), eq(filmRolls.status, "open"))).for("update");
@@ -155,6 +162,7 @@ export async function recordBatchPackingCore(tx: Tx, input: BatchPackingInput, a
         throw new Error("The roll on the machine changed. Reload packing.");
       const rolls = typedRolls.map((roll, index) => (index === 0 && open ? { ...roll, weightKg: open.remainingKg } : roll));
       film = filmRollUse({ name: material.name, rolls, totalPacks: need.total.toNumber(), gramsPerPack: material.weightPerPack });
+      shoppers = film.shoppers;
       used = film.chargedKg;
       extra = new Big(film.lossKg);
       picked = [];
@@ -181,6 +189,22 @@ export async function recordBatchPackingCore(tx: Tx, input: BatchPackingInput, a
         rollUpdates.push({ id: rollId, remainingKg: roll.leftKg, costCharged: charged.plus(charge).toFixed(2), finished: roll.finished });
         rollRows.push({ materialId, filmRollId: rollId, position: roll.position, weightKg: roll.weightKg, packs: roll.packs, filmUsedKg: roll.filmUsedKg, finished: roll.finished, lossKg: roll.lossKg });
       }
+    } else if (material.measuredInKg) {
+      // KG packaging by count: pieces times the grams of one pack leave stock, oldest stock first.
+      const typed = chosen.taken ?? "";
+      const errors = checkKgPieces({ name: material.name, needed, taken: typed, gramsPerPack: material.weightPerPack, reason: chosen.reason, note: chosen.note });
+      if (errors.length) throw new Error(errors.join("; "));
+      const pieces = kgPiecesUse({ needed, taken: typed, gramsPerPack: material.weightPerPack });
+      taken = new Big(typed).toFixed(3);
+      used = pieces.stockKg;
+      extra = new Big(pieces.lossKg);
+      lostPieces = new Big(pieces.loss).gt(0);
+      const lots = rollLotPicks(await listLotBalances(tx, run.warehouseId, { materialType: "packaging", materialId }), used);
+      if (!lots) throw new Error(`${material.name}: not enough stock for ${new Big(used).toString()} kg. Check stock.`);
+      picked = await takeLotPicks(tx, { warehouseId: run.warehouseId, ref: { materialType: "packaging", materialId }, name: material.name, unit, required: used, picks: lots.map(lot => ({ lotId: lot.lotId, quantity: lot.take })), sourceType: "packing", sourceId: data.requestId, oldestFirst: true });
+      const counted = picked.reduce((sum, lot) => sum.plus(lot.totalCost), new Big(0));
+      extraCost = lostPieces ? counted.times(pieces.loss).div(pieces.fromStock).round(2) : new Big(0);
+      shoppers = { expected: Number(pieces.fromStock), actual: Number(needed), loss: Number(pieces.loss) };
     } else {
       // Counted: above needed is loss. Below needed still takes the needed count, because the packs exist.
       const typed = chosen.taken ?? "";
@@ -190,16 +214,17 @@ export async function recordBatchPackingCore(tx: Tx, input: BatchPackingInput, a
       taken = new Big(typed).toFixed(3);
       used = pieces.fromStock;
       extra = new Big(pieces.loss);
+      lostPieces = extra.gt(0);
       picked = await takeLotPicks(tx, { warehouseId: run.warehouseId, ref: { materialType: "packaging", materialId }, name: material.name, unit, required: used, picks: chosen.picks, sourceType: "packing", sourceId: data.requestId, oldestFirst: true });
       // Cost of the loss: extra pieces, as a share of what left stock.
       const counted = picked.reduce((sum, lot) => sum.plus(lot.totalCost), new Big(0));
       extraCost = extra.gt(0) ? counted.times(extra).div(used).round(2) : new Big(0);
     }
     const totalCost = picked.reduce((sum, lot) => sum.plus(lot.totalCost), new Big(0));
-    const lossReason = !film && extra.gt(0);
+    const lossReason = lostPieces;
     useRows.push({ materialId, measuredInKg: material.measuredInKg, neededQuantity: needed, usedQuantity: used, takenQuantity: taken, extraQuantity: extra.toFixed(3), extraCost: extraCost.toFixed(2), totalCost: totalCost.toFixed(2),
       reason: lossReason ? chosen.reason! : null, note: lossReason ? chosen.note || null : null,
-      shopperWeightGrams: film ? new Big(material.weightPerPack!).toFixed(3) : null, expectedShoppers: film?.shoppers.expected ?? null, actualShoppers: film?.shoppers.actual ?? null, lossShoppers: film?.shoppers.loss ?? null });
+      shopperWeightGrams: shoppers ? new Big(material.weightPerPack!).toFixed(3) : null, expectedShoppers: shoppers?.expected ?? null, actualShoppers: shoppers?.actual ?? null, lossShoppers: shoppers?.loss ?? null });
     for (const lot of picked) {
       let share = new Big(0);
       let assignedQuantity = new Big(0);

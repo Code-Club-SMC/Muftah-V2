@@ -38,6 +38,28 @@ describe("counted packaging taken", () => {
   });
 });
 
+describe("KG packaging used by count", () => {
+  const row = { name: "Pouch", measuredInKg: true, needed: "1000", gramsPerShopper: "20" };
+  const value = (taken: string) => ({ taken, reason: "", note: "", rolls: [], byCount: true });
+
+  it("takes pieces times one pack's grams from stock, as KG", () => {
+    expect(stockOutFor({ ...row, value: value("1050") })).toBe("21");
+    expect(stockOutFor({ ...row, value: value("990") })).toBe("20");
+    expect(stockOutFor({ ...row, value: value("10.5") })).toBe("");
+    expect(materialUseErrors({ ...row, value: value("10.5") })).toEqual(["Pouch: enter the count taken as a whole number"]);
+    expect(materialUseErrors({ ...row, gramsPerShopper: null, value: value("1000") })).toEqual(["Pouch: set the weight of one pack in material setup"]);
+    expect(materialUseErrors({ ...row, value: value("1000") })).toEqual([]);
+  });
+
+  it("shows the KG taken and the loss in packs and KG", () => {
+    render(<Row measuredInKg needed="1000" name="Pouch" grams="20" />);
+    type("Pouch taken (packs)", "1050");
+    expect(screen.getByText("Takes 21.000 kg from stock")).toBeTruthy();
+    expect(screen.getByText("Loss 50 packs · 1.000 kg")).toBeTruthy();
+    expect(screen.getByLabelText("Reason for extra Pouch")).toBeTruthy();
+  });
+});
+
 const lot = (lotId: string, quantity: string, day: string) => ({ lotId, unitPrice: "520", quantity, firstPurchasedAt: `2026-10-${day}T00:00:00Z` });
 const plenty = [lot("l1", "100.000", "01")];
 

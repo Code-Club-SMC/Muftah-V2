@@ -148,7 +148,9 @@ export function toPackingRow(row: PackingQueryRow, limits: LossLimits): PackingL
     return {
       ...common, material: `${row.material} (${new Big(row.used).toFixed(2)} KG)`, shopper: true,
       needed: String(row.expectedShoppers ?? 0), used: String(row.actualShoppers ?? 0), loss: String(loss.loss), percent: loss.percent, cost: loss.cost,
-      checkWeight: loss.checkWeight, reasonCode: MEASURED_REASON, reasonName: "Measured", reason: "Measured",
+      checkWeight: loss.checkWeight,
+      // KG packaging used by count carries the reason for its extra pieces; film is measured.
+      ...(row.reasonCode ? { ...reasonText(PACKING_REASONS, row.reasonCode, row.note), reasonCode: row.reasonCode } : { reasonCode: MEASURED_REASON, reasonName: "Measured", reason: "Measured" }),
       over: !loss.checkWeight && isOverLimit(loss.percent, limits.shopper),
     };
   }

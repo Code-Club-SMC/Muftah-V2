@@ -649,6 +649,8 @@ export const batchPackingReceipts = pgTable("batch_packing_receipts", {
 // Counted packaging: used is what left stock (the larger of taken and needed); extra is the loss.
 // Film in KG: needed is the pack count, used is the KG out of stock, extra is the KG lost,
 // and the shopper columns hold the same loss counted as packs. Rolls are in packing_film_rolls.
+// KG packaging used by count: like film, but taken is the pieces taken, extra is the KG of extra pieces,
+// the shopper columns hold pieces taken, needed and extra, and reason is set for extra pieces. It has no rolls.
 export const packingMaterialUse = pgTable("packing_material_use", {
   id: text("id").primaryKey().$defaultFn(() => createId()),
   receiptId: text("receipt_id").notNull().references(() => batchPackingReceipts.id),

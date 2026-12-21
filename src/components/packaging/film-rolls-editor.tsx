@@ -24,6 +24,18 @@ export function newRollLots(lots: LotBalance[], weightKg: string) {
   return rollLotPicks(lots, weightKg.trim());
 }
 
+// Where KG leaving stock whole comes from, oldest stock first: one lot, or old stock first then newer.
+export function OldestLotsNote({ lots, picks, kg }: { lots: LotBalance[]; picks: ReturnType<typeof newRollLots>; kg: string }) {
+  if (picks === undefined) return null;
+  if (picks === null) return <p className="w-full text-sm text-destructive">{`Not enough stock for ${new Big(kg.trim()).toString()} kg. Check stock.`}</p>;
+  if (picks.length === 1) return <p className="w-full text-sm text-muted-foreground">{`From ${lotDateLabel(picks[0], lots)}`}</p>;
+  return (
+    <p role="alert" className="w-full rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-sm text-amber-600">
+      {`Old stock first: ${picks.map((lot) => `${new Big(lot.take).toString()} kg from ${lotDateLabel(lot, lots)}`).join(", then ")}.`}
+    </p>
+  );
+}
+
 // Film rolls put on the machine, shown inside the pack format card.
 // "Finish" marks a roll empty, "Add roll" puts the next one on. The last roll gets the rest of the packs.
 // A finished roll's leftover is loss. The roll already on the machine is roll 1; its kg left can't be typed.
@@ -76,17 +88,9 @@ export function FilmRollsEditor({ name, rolls: saved, totalPacks, gramsPerPack, 
                 {row.finished ? `Loss ${row.lossKg} kg` : `Left ${row.leftKg} kg`}
               </span>
             )}
-            {fromLots === null && (
+            {fromLots === null ? (
               <p className="w-full text-sm text-destructive">{`Not enough stock for a ${new Big(roll.weightKg.trim()).toString()} kg roll. Check stock.`}</p>
-            )}
-            {fromLots && fromLots.length === 1 && (
-              <p className="w-full text-sm text-muted-foreground">{`From ${lotDateLabel(fromLots[0], lots)}`}</p>
-            )}
-            {fromLots && fromLots.length > 1 && (
-              <p role="alert" className="w-full rounded-md border border-amber-500/50 bg-amber-500/10 px-2 py-1 text-sm text-amber-600">
-                {`Old stock first: ${fromLots.map((lot) => `${new Big(lot.take).toString()} kg from ${lotDateLabel(lot, lots)}`).join(", then ")}.`}
-              </p>
-            )}
+            ) : <OldestLotsNote lots={lots} picks={fromLots} kg={roll.weightKg} />}
           </div>
         );
       })}

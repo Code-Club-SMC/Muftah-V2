@@ -39,7 +39,7 @@ import { useMaterialLots } from "@/hooks/stock/use-material-lots";
 import type { LotPick } from "@/lib/inventory/material-lots";
 import { packagingUnit } from "@/lib/inventory/material-units";
 import { POWDER_LOSS_REASONS, checkReason, type PACKING_REASONS } from "@/lib/production/material-use";
-import { materialUseErrors, stockOutFor, type MaterialUseDraft } from "./material-use-row";
+import { materialUseErrors, stockOutFor, usesRolls, type MaterialUseDraft } from "./material-use-row";
 import { FormatMaterials, type FormatMaterialItem } from "./format-materials";
 import { newRollLots } from "./film-rolls-editor";
 import { BatchProducedEditor } from "./batch-produced-editor";
@@ -352,7 +352,10 @@ export function BatchPackingEditor({
     needed.every(
       (item) =>
         materialUseErrors({ name: item.name, measuredInKg: item.measuredInKg, needed: item.required, gramsPerShopper: item.gramsPerShopper, value: item.use, openRoll: item.openRoll }).length === 0 &&
-        (item.measuredInKg
+        (item.measuredInKg && !usesRolls({ measuredInKg: true, value: item.use })
+          // KG packaging by count: its weight must come out of stock, oldest first.
+          ? !!newRollLots(item.lots, item.used)
+          : item.measuredInKg
           // Film: every new roll must come out of stock whole.
           ? effectiveRolls(item.use?.rolls ?? [], item.openRoll).every((roll) => !!roll.carriedRollId || !!newRollLots(item.lots, roll.weightKg))
           : lotPicksValid(item.used, item.picks, item.lots, item.name, item.unit, true)),
@@ -383,9 +386,9 @@ export function BatchPackingEditor({
       lotPicks: needed.map((item) => ({
         materialId: item.materialId,
         picks: item.measuredInKg ? [] : item.picks.filter((pick) => pick.quantity !== ""),
-        ...(item.measuredInKg
+        ...(usesRolls({ measuredInKg: item.measuredInKg, value: item.use })
           ? { rolls: rollsInput(effectiveRolls(item.use?.rolls ?? [], item.openRoll)) }
-          : { taken: item.use?.taken.trim() ?? "" }),
+          : { taken: item.use?.taken.trim() ?? "", ...(item.measuredInKg ? { byCount: true } : {}) }),
         ...(item.use?.reason
           ? { reason: item.use.reason as (typeof PACKING_REASONS)[number]["code"] }
           : {}),

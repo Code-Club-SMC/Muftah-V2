@@ -93,6 +93,26 @@ export function piecesUse(needed: string, taken: string) {
   };
 }
 
+// Packaging bought in KG but used by count (pouches, bags): the operator types whole pieces taken,
+// and stock gives pieces times the grams of one pack, as KG. Above needed is loss, the same as counted packaging.
+function packGrams(gramsPerPack: string | null) {
+  try { return new Big(gramsPerPack || 0); } catch { return new Big(0); }
+}
+export function checkKgPieces(input: { name: string; needed: string; taken: string; gramsPerPack: string | null; reason?: string | null; note?: string | null }) {
+  if (packGrams(input.gramsPerPack).lte(0)) return [`${input.name}: set the weight of one pack in material setup`];
+  if (input.taken.trim() && !/^\d+$/.test(input.taken.trim())) return [`${input.name}: enter the count taken as a whole number`];
+  const errors = checkTakenPieces(input);
+  if (errors.length) return errors;
+  if (new Big(kgPiecesUse(input).stockKg).lte(0)) return [`${input.name}: the count taken weighs less than 0.001 kg`];
+  return [];
+}
+export function kgPiecesUse(input: { needed: string; taken: string; gramsPerPack: string | null }) {
+  const grams = packGrams(input.gramsPerPack);
+  const pieces = piecesUse(input.needed, input.taken);
+  const kg = (value: string) => new Big(value).times(grams).div(1000).round(3, Big.roundHalfUp).toFixed(3);
+  return { ...pieces, stockKg: kg(pieces.fromStock), lossKg: kg(pieces.loss) };
+}
+
 // What one batch took at start, per chemical, in the order it took it.
 export function groupFormulaUse(rows: { chemicalId: string; lotId: string; quantity: string; unitPrice: string; firstPurchasedAt: Date | string }[]) {
   const grouped = new Map<string, { formula: string; takenLots: LotBalance[] }>();

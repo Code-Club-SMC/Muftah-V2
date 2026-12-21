@@ -87,6 +87,37 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("packing with actual use", () =>
     expect([short.neededQuantity, short.takenQuantity, short.usedQuantity, short.extraQuantity, short.reason]).toEqual(["80.000", "78.000", "80.000", "0.000", null]);
   }));
 
+  it("uses KG packaging by count: pieces times one pack's grams leave stock, and the reel on the machine stays", () => fixture(async (tx, f) => {
+    await tx.update(packagingMaterials).set({ measuredInKg: true, weightPerPack: "20.000", pricePerKg: "500", costPerUnit: "500" }).where(eq(packagingMaterials.id, f.primary.id));
+    const ref = { materialType: "packaging" as const, materialId: f.primary.id };
+    await lockMaterialStock(tx, [f.warehouse.id], [ref]);
+    await moveLotStock(tx, { ref, lotId: f.packLot.id, warehouseId: f.warehouse.id, delta: "-10000", sourceType: "adjustment" });
+    const kgLot = await findOrCreateLot(tx, ref, "500");
+    await moveLotStock(tx, { ref, lotId: kgLot.id, warehouseId: f.warehouse.id, delta: "5", sourceType: "purchase" });
+    const lines = [{ recipeId: f.formats[0].id, fullCartons: 2, partialPacks: 0, loosePacks: 0 }]; // 80 packs of 20 g
+    const carton = { materialId: f.master.id, taken: "2", picks: [{ lotId: f.cartonLot.id, quantity: "2" }] };
+    // Packing 1 on a reel: a 2 kg roll stays on the machine with 0.4 kg left; 3 kg left in stock.
+    await recordBatchPackingCore(tx, { ...f.input, lines, lotPicks: [{ materialId: f.primary.id, rolls: [{ weightKg: "2", finished: false }], picks: [] }, carton] }, f.actor);
+    const [open] = await tx.select().from(filmRolls).where(and(eq(filmRolls.materialId, f.primary.id), eq(filmRolls.status, "open")));
+
+    const byCount = (taken: string, reason?: "broken") => ({ materialId: f.primary.id, byCount: true, taken, ...(reason ? { reason } : {}), picks: [] });
+    const input = () => ({ ...f.input, requestId: randomUUID(), lines });
+    await expect(recordBatchPackingCore(tx, { ...input(), lotPicks: [byCount("80.5"), carton] }, f.actor)).rejects.toThrow("whole number");
+    await expect(recordBatchPackingCore(tx, { ...input(), lotPicks: [byCount("83"), carton] }, f.actor)).rejects.toThrow("Pick a reason for extra");
+    await expect(recordBatchPackingCore(tx, { ...input(), lotPicks: [byCount("200"), carton] }, f.actor)).rejects.toThrow("Pick a reason");
+    await expect(recordBatchPackingCore(tx, { ...input(), lotPicks: [byCount("200", "broken"), carton] }, f.actor)).rejects.toThrow("not enough stock for 4 kg");
+    await expect(recordBatchPackingCore(tx, { ...input(), lotPicks: [byCount("80"), { ...carton, byCount: true }] }, f.actor)).rejects.toThrow("no reel or count choice");
+
+    // 83 pieces × 20 g = 1.66 kg at Rs 500 = 830. 3 extra pieces = 0.06 kg, Rs 30, with a reason.
+    const counted = await recordBatchPackingCore(tx, { ...input(), lotPicks: [byCount("83", "broken"), carton] }, f.actor);
+    const [use] = await tx.select().from(packingMaterialUse).where(and(eq(packingMaterialUse.receiptId, counted.receiptId), eq(packingMaterialUse.materialId, f.primary.id)));
+    expect([use.measuredInKg, use.neededQuantity, use.takenQuantity, use.usedQuantity, use.extraQuantity, use.totalCost, use.extraCost, use.reason]).toEqual([true, "80.000", "83.000", "1.660", "0.060", "830.00", "30.00", "broken"]);
+    expect([use.shopperWeightGrams, use.expectedShoppers, use.actualShoppers, use.lossShoppers]).toEqual(["20.000", 83, 80, 3]);
+    expect(await tx.select().from(packingFilmRolls).where(eq(packingFilmRolls.receiptId, counted.receiptId))).toEqual([]);
+    const [still] = await tx.select().from(filmRolls).where(eq(filmRolls.id, open.id));
+    expect([still.status, still.remainingKg]).toEqual(["open", open.remainingKg]);
+  }));
+
   it("counts cartons from full and part-filled cartons, and asks none for loose-only packs", () => fixture(async (tx, f) => {
     // 250 g format: 2 full cartons × 40 + 1 part carton of 10 + 30 loose = 120 packs in 3 cartons.
     // 1 kg format: loose only, no carton. 5 packs.
