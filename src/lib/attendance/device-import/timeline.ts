@@ -54,6 +54,24 @@ function mayCloseOvernight(
   );
 }
 
+const minutesOf = (time: string) =>
+  Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
+const clockGap = (a: number, b: number) =>
+  Math.min(Math.abs(a - b), 1440 - Math.abs(a - b));
+
+/** True when the punch time sits nearer a night shift's end than its start. */
+function nearNightShiftEnd(
+  time: string,
+  shifts: { start: string; end: string }[],
+) {
+  const at = minutesOf(time);
+  return shifts.some(
+    (s) =>
+      s.end < s.start &&
+      clockGap(at, minutesOf(s.end)) < clockGap(at, minutesOf(s.start)),
+  );
+}
+
 function precedingPunch(
   punches: DeviceTimelinePunch[],
   timestamp: number,
@@ -94,6 +112,7 @@ export function planDeviceEmployeeRows(input: {
   const claims = new Map(input.claims.map((c) => [millis(c.timestamp), c]));
   const attendance = new Map(input.attendanceRows.map((r) => [r.date, r]));
   const today = toPKTDate(input.now);
+  const nightSchedule = input.shifts.some((s) => s.end < s.start);
   const results: DevicePlannedRow[] = [];
   let lastAdded: DeviceTimelinePunch | undefined;
   // Planned punch and its row for each punch added by this upload.
@@ -142,6 +161,7 @@ export function planDeviceEmployeeRows(input: {
     let conflict: string | null = null;
     // Overnight shifts count on the checkout date, so the open IN moves there.
     let overnightIn: DeviceTimelinePunch | null = null;
+    const skippedCheckouts: string[] = [];
     for (const time of row.punches) {
       const timestamp: Date = new Date(`${row.date}T${time}:00+05:00`);
       const stamp = timestamp.getTime();
@@ -191,6 +211,16 @@ export function planDeviceEmployeeRows(input: {
           }
         }
       }
+      // A night-shift morning punch with no open check-in is a checkout whose
+      // check-in is missing. Calling it IN would flip every later punch.
+      if (direction === "in" && nearNightShiftEnd(time, input.shifts)) {
+        skippedCheckouts.push(time);
+        continue;
+      }
+      // A night-shift check-in counts on the next day's checkout date, so a
+      // leave or holiday on its own date does not block it.
+      const opensNightShift =
+        direction === "in" && nightSchedule && time >= "12:00";
       const day = attendance.get(attendanceDate);
       affected.add(attendanceDate);
       if (input.lockedDates.has(attendanceDate)) {
@@ -198,7 +228,7 @@ export function planDeviceEmployeeRows(input: {
         result.status = "blocked";
         break;
       }
-      if (day && day.status !== "present") {
+      if (day && day.status !== "present" && !opensNightShift) {
         conflict = `HR marked this date ${day.status}. Resolve it in the attendance editor first.`;
         result.status = "blocked";
         break;
@@ -296,6 +326,32 @@ export function planDeviceEmployeeRows(input: {
     lastAdded = previousAdded;
     if (!result.punches.some((p) => !p.existingPunchId || p.movedFromDate))
       result.status = "unchanged";
+    if (skippedCheckouts.length) {
+      result.status = "needs_review";
+      result.messages.push(
+        `${skippedCheckouts.join(", ")} looks like a night-shift checkout with no check-in before it, so it was not imported. Check the previous night's attendance.`,
+      );
+    }
+  }
+
+  // A night check-in let through on a leave or holiday must have moved to its
+  // checkout date. If no morning punch closed it, leave HR's decision alone.
+  for (const result of results) {
+    if (result.status === "blocked") continue;
+    const stranded = result.punches.filter(
+      (p) =>
+        !p.existingPunchId &&
+        (attendance.get(p.attendanceDate)?.status ?? "present") !== "present",
+    );
+    if (!stranded.length) continue;
+    result.punches = result.punches.filter((p) => !stranded.includes(p));
+    result.attendanceDates = result.attendanceDates.filter((date) =>
+      result.punches.some((p) => p.attendanceDate === date),
+    );
+    result.status = "needs_review";
+    result.messages.push(
+      `HR marked this date ${attendance.get(stranded[0].attendanceDate)!.status} and no next-morning checkout closed the night check-in. Resolve it in the attendance editor first.`,
+    );
   }
 
   // Each day is summarized once after all report rows, including morning checkouts.
