@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   chemicals,
@@ -68,7 +68,7 @@ export const getLowStockAlertsFn = createServerFn()
           minimumStockLevel: recipes.minimumStockLevel,
         })
         .from(recipes)
-        .where(eq(recipes.isActive, true)),
+        .where(and(eq(recipes.isActive, true), isNull(recipes.replacedById))),
       finishedAvailableUnits(floor.id),
     ]);
     const rows = [

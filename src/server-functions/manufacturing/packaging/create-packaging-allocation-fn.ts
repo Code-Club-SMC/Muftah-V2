@@ -60,7 +60,7 @@ export const createPackagingAllocationFn = createServerFn()
         .where(eq(recipes.id, data.recipeId))
         .for("share");
 
-      if (!recipe || !recipe.isActive || recipe.formulaId !== mixingRun.formulaId) {
+      if (!recipe || !recipe.isActive || recipe.replacedById || recipe.formulaId !== mixingRun.formulaId) {
         throw new Error("An active packaging format linked to the mixing formula is required");
       }
       const [operator] = await getProductionOperators(tx, data.operatorId);

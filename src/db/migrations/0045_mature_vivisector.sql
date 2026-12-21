@@ -1,0 +1,2 @@
+ALTER TABLE "recipes" ADD COLUMN "replaced_by_id" text;--> statement-breakpoint
+ALTER TABLE "recipes" ADD CONSTRAINT "recipes_replaced_by_id_recipes_id_fk" FOREIGN KEY ("replaced_by_id") REFERENCES "public"."recipes"("id") ON DELETE no action ON UPDATE no action;

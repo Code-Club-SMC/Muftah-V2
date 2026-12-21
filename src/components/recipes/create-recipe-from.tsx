@@ -24,6 +24,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useCreateRecipe } from "@/hooks/recipes/create-recipe-hook";
 import { useUpdateRecipe } from "@/hooks/recipes/use-update-recipe-hook";
+import { useReplaceRecipe } from "@/hooks/recipes/use-replace-recipe-hook";
 import { getPackagingFormatOptionsFn } from "@/server-functions/inventory/recipes/get-packaging-format-options-fn";
 import { getActiveFormulaOptionsFn } from "@/server-functions/manufacturing/formulas/get-active-formula-options-fn";
 import type { getRecipesFn } from "@/server-functions/inventory/recipes/get-recipe-fn";
@@ -70,6 +71,9 @@ function SetupField({
 export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
   const create = useCreateRecipe();
   const update = useUpdateRecipe();
+  const replace = useReplaceRecipe();
+  // A used format keeps its setup; "Change setup" saves the edits as a new version instead.
+  const [replacing, setReplacing] = useState(false);
   const { data: materials } = useSuspenseQuery({
     queryKey: ["packaging-format-options"],
     queryFn: getPackagingFormatOptionsFn,
@@ -109,11 +113,11 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [review, setReview] = useState<Payload | null>(null);
   const [serverError, setServerError] = useState("");
-  const isLocked = !!initialRecipe?.isDefinitionLocked;
+  const isLocked = !!initialRecipe?.isDefinitionLocked && !replacing;
   const lockMessage = getPackagingFormatLockMessage(
     initialRecipe?.lockReason ?? null,
   );
-  const pending = create.isPending || update.isPending;
+  const pending = create.isPending || update.isPending || replace.isPending;
   const formula = formulas.find(
     (row) => row.id === formulaId && row.productId === productId,
   );
@@ -272,7 +276,9 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
     if (!review || pending) return;
     setServerError("");
     try {
-      if (initialRecipe)
+      if (initialRecipe && replacing)
+        await replace.mutateAsync({ data: { ...review, id: initialRecipe.id } });
+      else if (initialRecipe)
         await update.mutateAsync({ data: { ...review, id: initialRecipe.id } });
       else await create.mutateAsync({ data: review });
       onOpenChange(false);
@@ -322,17 +328,23 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
         <div>
           <h2 className="text-2xl font-semibold tracking-tight">
             {review
-              ? isLocked
-                ? "Review format details"
-                : "Review packaging format"
-              : initialRecipe
+              ? replacing
+                ? "Review new version"
+                : isLocked
+                  ? "Review format details"
+                  : "Review packaging format"
+              : replacing
+                ? "Change format setup"
+                : initialRecipe
                 ? isLocked
                   ? "Edit format details"
                   : "Edit packaging format"
                 : "New packaging format"}
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            {isLocked
+            {replacing
+              ? "Your changes are saved as a new version of this format."
+              : isLocked
               ? "Update the display name and low stock alert for this format."
               : "Set this up once. Operators choose it when packing a batch."}
           </p>
@@ -346,11 +358,29 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
           Back to formats
         </Button>
       </header>
-      {initialRecipe && (
+      {initialRecipe && replacing && (
         <Alert>
           <AlertDescription>
-            {lockMessage ??
-              "Formats already used for packing or stock cannot be changed. Create a new format when the pack size or materials change."}
+            Saving creates a new version with the name you entered and the
+            same prices and discounts. The current one is renamed to “
+            {initialRecipe.name} (old)”: its stock can still be sold, but new
+            packing uses the new version. If the packs per carton change,
+            check the carton prices afterwards.
+          </AlertDescription>
+        </Alert>
+      )}
+      {initialRecipe && !replacing && (
+        <Alert>
+          <AlertDescription className="flex flex-col items-start gap-3">
+            <span>
+              {lockMessage ??
+                "Formats already used for packing or stock cannot be changed. Create a new format when the pack size or materials change."}
+            </span>
+            {isLocked && !review && (
+              <Button variant="outline" onClick={() => setReplacing(true)}>
+                Change setup
+              </Button>
+            )}
           </AlertDescription>
         </Alert>
       )}
@@ -408,9 +438,11 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
               <Check data-icon="inline-start" />
               {pending
                 ? "Saving…"
-                : isLocked
-                  ? "Save format details"
-                  : "Save packaging format"}
+                : replacing
+                  ? "Save new version"
+                  : isLocked
+                    ? "Save format details"
+                    : "Save packaging format"}
             </Button>
           </div>
         </>
@@ -478,7 +510,7 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
                   <NativeSelect
                     {...control("productId")}
                     className="w-full [&_select]:h-12"
-                    disabled={isLocked}
+                    disabled={isLocked || replacing}
                     value={productId}
                     onChange={(event) => {
                       setProductId(event.target.value);
@@ -887,7 +919,11 @@ export function CreateRecipeForm({ onOpenChange, initialRecipe }: Props) {
           )}
           <div className="sticky bottom-0 flex justify-end border-t bg-background py-4">
             <Button type="submit" className="h-12 px-6">
-              {isLocked ? "Review format details" : "Review packaging format"}
+              {replacing
+                ? "Review new version"
+                : isLocked
+                  ? "Review format details"
+                  : "Review packaging format"}
             </Button>
           </div>
         </form>

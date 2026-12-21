@@ -25,7 +25,7 @@ export const getBatchPackingContextFn = createServerFn()
     let canRecord = run.status === "completed";
     try { authorizePacking(actor, run.operatorId); } catch { canRecord = false; }
     const [formula] = await tx.select().from(formulas).where(eq(formulas.id, run.formulaId));
-    const formats = await tx.select().from(recipes).where(and(eq(recipes.formulaId, run.formulaId), eq(recipes.productId, formula.productId), eq(recipes.isActive, true))).orderBy(recipes.name);
+    const formats = await tx.select().from(recipes).where(and(eq(recipes.formulaId, run.formulaId), eq(recipes.productId, formula.productId), eq(recipes.isActive, true), isNull(recipes.replacedById))).orderBy(recipes.name);
     const receipts = await tx.select().from(batchPackingReceipts).where(eq(batchPackingReceipts.mixingRunId, run.id)).orderBy(desc(batchPackingReceipts.recordedAt));
     const allocations = await tx.select().from(packagingAllocations).where(eq(packagingAllocations.mixingRunId, run.id));
     const rolls = receipts.length ? await tx.select({

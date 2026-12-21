@@ -323,6 +323,10 @@ export const recipes = pgTable("recipes", {
   // Formula linkage (two-phase production)
   formulaId: text("formula_id").references(() => formulas.id),
 
+  // Set when a newer version of this format replaced it. The old version stays
+  // active so its remaining stock can still be sold, but it is no longer packed.
+  replacedById: text("replaced_by_id").references((): AnyPgColumn => recipes.id),
+
   isActive: boolean("is_active").default(true).notNull(),
   ...timestamps,
 });

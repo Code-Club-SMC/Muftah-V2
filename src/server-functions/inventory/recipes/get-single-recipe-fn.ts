@@ -39,13 +39,23 @@ export const getRecipeFn = createServerFn()
       throw new Error("Packaging Format not found");
     }
 
-    const [[live], locks] = await Promise.all([
+    const [[live], locks, replacedBy, previousVersions] = await Promise.all([
       withLiveEstimates(db, [result]),
       getPackagingFormatLocks(db, [result.id]),
+      result.replacedById
+        ? db.query.recipes.findFirst({
+            where: eq(recipes.id, result.replacedById),
+            columns: { id: true, name: true },
+          })
+        : undefined,
+      db.query.recipes.findMany({
+        where: eq(recipes.replacedById, result.id),
+        columns: { id: true, name: true },
+      }),
     ]);
     const lock = locks.get(result.id) ?? {
       isDefinitionLocked: false,
       lockReason: null,
     };
-    return { ...live, ...lock };
+    return { ...live, ...lock, replacedBy: replacedBy ?? null, previousVersions };
   });

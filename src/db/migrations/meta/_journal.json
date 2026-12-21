@@ -316,6 +316,13 @@
       "when": 1797434955254,
       "tag": "0044_dapper_cable",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797848761015,
+      "tag": "0045_mature_vivisector",
+      "breakpoints": true
     }
   ]
 }

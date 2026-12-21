@@ -1,4 +1,4 @@
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -39,12 +39,16 @@ export const RecipeDetailView = ({ recipe }: { recipe: Recipe }) => {
             <h1 className="break-words text-3xl font-semibold tracking-tight">
               {recipe.name}
             </h1>
-            {recipe.isDefinitionLocked && (
-              <Badge variant="outline">Specs locked</Badge>
+            {recipe.replacedBy ? (
+              <Badge variant="outline">Old version</Badge>
+            ) : (
+              recipe.isDefinitionLocked && (
+                <Badge variant="outline">Specs locked</Badge>
+              )
             )}
           </div>
         </div>
-        {canManage && recipe.isActive && (
+        {canManage && recipe.isActive && !recipe.replacedBy && (
           <Button
             onClick={() =>
               navigate({
@@ -57,7 +61,41 @@ export const RecipeDetailView = ({ recipe }: { recipe: Recipe }) => {
           </Button>
         )}
       </header>
-      {recipe.isActive && recipe.isDefinitionLocked && (
+      {recipe.replacedBy && (
+        <Alert>
+          <AlertDescription>
+            This is an old version. New packing uses{" "}
+            <Link
+              to="/manufacturing/recipes/$recipeId"
+              params={{ recipeId: recipe.replacedBy.id }}
+              className="font-medium underline"
+            >
+              {recipe.replacedBy.name}
+            </Link>
+            . Stock left in this version can still be sold.
+          </AlertDescription>
+        </Alert>
+      )}
+      {recipe.previousVersions.length > 0 && (
+        <Alert>
+          <AlertDescription>
+            Previous {recipe.previousVersions.length === 1 ? "version" : "versions"}:{" "}
+            {recipe.previousVersions.map((row, index) => (
+              <span key={row.id}>
+                {index > 0 && ", "}
+                <Link
+                  to="/manufacturing/recipes/$recipeId"
+                  params={{ recipeId: row.id }}
+                  className="font-medium underline"
+                >
+                  {row.name}
+                </Link>
+              </span>
+            ))}
+          </AlertDescription>
+        </Alert>
+      )}
+      {recipe.isActive && !recipe.replacedBy && recipe.isDefinitionLocked && (
         <Alert>
           <AlertDescription>
             {getPackagingFormatLockMessage(recipe.lockReason)}

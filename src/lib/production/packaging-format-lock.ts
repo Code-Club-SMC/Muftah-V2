@@ -101,10 +101,10 @@ export function hasPackagingDefinitionChanged(
 
 export function getPackagingFormatLockMessage(reason: PackagingFormatLockReason): string | null {
   if (reason === "packing_jobs") {
-    return "This packaging format has packing jobs. You can update the name and low stock alert here. Create a new format to change its formula, pack size, carton setup, or materials.";
+    return "This packaging format has packing jobs. You can update the name and low stock alert here. To change its formula, pack size, carton setup, or materials, use Change setup to save a new version.";
   }
   if (reason === "finished_stock") {
-    return "This packaging format has finished stock on hand. You can update the name and low stock alert here. Create a new format to change its formula, pack size, carton setup, or materials.";
+    return "This packaging format has finished stock on hand. You can update the name and low stock alert here. To change its formula, pack size, carton setup, or materials, use Change setup to save a new version.";
   }
   return null;
 }
