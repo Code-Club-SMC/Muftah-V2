@@ -156,6 +156,40 @@ export function doesStockUseCartons(stock: StockItem | null | undefined): boolea
     return capacity > 0 && stock?.recipe?.cartonPackagingId !== null;
 }
 
+export type InvoiceStockCredit = { units: number; cartons: number };
+
+/**
+ * Stock an existing invoice already took out, per recipe. Saving an edit puts
+ * this stock back before taking the new quantities, so the edit form must
+ * count it as available too.
+ */
+export function getEditingInvoiceStockCredit(
+    savedItems: Array<Record<string, unknown>>,
+    availableStock: StockItem[],
+): Map<string, InvoiceStockCredit> {
+    const credit = new Map<string, InvoiceStockCredit>();
+    for (const item of savedItems) {
+        const recipeId = String(item.recipeId || "");
+        if (!recipeId) continue;
+        const stock = availableStock.find((s) => s.recipeId === recipeId) ?? null;
+        const usesCartons = doesStockUseCartons(stock);
+        const capacity = usesCartons ? toNumber(stock?.recipe?.containersPerCarton) : 0;
+        const savedUnits = toNumber(item.dispatchedUnits as number | string | null | undefined);
+        const savedCartons = toNumber(item.numberOfCartons as number | string | null | undefined)
+            + toNumber(item.discountCartons as number | string | null | undefined)
+            + toNumber(item.freeCartons as number | string | null | undefined);
+        const units = savedUnits > 0
+            ? savedUnits
+            : savedCartons * (capacity || 1) + toNumber(item.quantity as number | string | null | undefined);
+        if (units <= 0) continue;
+        const current = credit.get(recipeId) ?? { units: 0, cartons: 0 };
+        current.units += units;
+        current.cartons += capacity > 0 ? Math.min(savedCartons, Math.floor(units / capacity)) : 0;
+        credit.set(recipeId, current);
+    }
+    return credit;
+}
+
 export function resolveProductUnitTypeForStock(
     stock: StockItem | null | undefined,
     availability: { units: number; cartons: number },

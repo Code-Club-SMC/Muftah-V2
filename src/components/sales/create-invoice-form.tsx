@@ -42,7 +42,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "../
 import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import type { ItemFormValue, StockItem, RecipePriceEntry } from "./create-invoice-form/utils";
-import { PKR, findStock, Section, ModeToggle, DirtyStateNotifier, blankItem, getLinePricingBreakdown, roundMoney, getLineUnitCostPerPack } from "./create-invoice-form/utils";
+import { PKR, findStock, Section, ModeToggle, DirtyStateNotifier, blankItem, getLinePricingBreakdown, roundMoney, getLineUnitCostPerPack, getEditingInvoiceStockCredit } from "./create-invoice-form/utils";
 import { InvoiceItemsSection } from "./create-invoice-form/invoice-items-section";
 import { SettlementSection } from "./create-invoice-form/settlement-section";
 import {
@@ -199,17 +199,44 @@ export const CreateInvoiceForm = ({ onSuccess, onCancel, onDirtyChange, initialD
         enabled: !!activeWarehouse,
     });
 
+    // When editing, saving first puts back the stock this invoice already took,
+    // so count it as available here too.
+    const editingStockCredit = useMemo(() => {
+        const creditWarehouseId = initialData?.stockWarehouseId ?? initialData?.warehouseId;
+        if (!initialData?.id || !activeWarehouse || creditWarehouseId !== activeWarehouse) return null;
+        const warehouse = warehouses.find((warehouse: { id: string }) => warehouse.id === activeWarehouse);
+        return getEditingInvoiceStockCredit(
+            (initialData.items ?? []) as Array<Record<string, unknown>>,
+            (warehouse?.finishedGoodsStock ?? []) as unknown as StockItem[],
+        );
+    }, [activeWarehouse, initialData, warehouses]);
+
     const getCartonInfo = useCallback((recipeId: string) => {
-        const info = cartonAvailability?.find((c) => c.recipeId === recipeId);
-        return info ?? { completeCartons: 0, partialCartons: 0, totalPacks: 0 };
-    }, [cartonAvailability]);
+        const info = cartonAvailability?.find((c) => c.recipeId === recipeId)
+            ?? { completeCartons: 0, partialCartons: 0, totalPacks: 0 };
+        const credit = editingStockCredit?.get(recipeId);
+        if (!credit) return info;
+        return {
+            ...info,
+            completeCartons: Number(info.completeCartons || 0) + credit.cartons,
+            totalPacks: Number(info.totalPacks || 0) + credit.units,
+        };
+    }, [cartonAvailability, editingStockCredit]);
 
     useEffect(() => {
         if (activeWarehouse) {
             const warehouse = warehouses.find((warehouse: { id: string }) => warehouse.id === activeWarehouse);
-            setAvailableStock((warehouse?.finishedGoodsStock ?? []) as unknown as StockItem[]);
+            const stock = (warehouse?.finishedGoodsStock ?? []) as unknown as StockItem[];
+            setAvailableStock(editingStockCredit
+                ? stock.map((s) => {
+                    const credit = editingStockCredit.get(s.recipeId);
+                    return credit
+                        ? { ...s, quantityContainers: Number(s.quantityContainers || 0) + credit.units }
+                        : s;
+                })
+                : stock);
         }
-    }, [activeWarehouse, warehouses]);
+    }, [activeWarehouse, editingStockCredit, warehouses]);
 
     const { mutateAsync: createInvoice, isPending: isCreating } = useCreateInvoice();
     const { mutateAsync: updateInvoice, isPending: isUpdating } = useUpdateInvoice();
