@@ -24,7 +24,6 @@ import { ShieldAlert } from "lucide-react";
 import { getCycleForPayoutMonth } from "@/lib/payroll-cycle";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { ResponsiveDialog } from "@/components/custom/responsive-dialog";
-import { ScrollArea } from "@/components/ui/scroll-area";
 
 // ── Allowance display name resolver ──────────────────────────────────────────
 const ALLOWANCE_LABELS: Record<string, string> = Object.fromEntries(
@@ -107,7 +106,7 @@ function BreakdownExplanationDialog({
                 noScroll
             >
                 <div className="flex flex-col min-h-0 flex-1">
-                    <ScrollArea className="max-h-[50vh] flex-1">
+                    <div className="min-h-0 flex-1 overflow-y-auto">
                         <div className="space-y-0 p-4 pt-0">
                             {filteredLog.map((entry, idx) => {
                                 const isExempted = bucketKey ? stagedDates.includes(entry.date) : Boolean(entry.isWaived);
@@ -136,9 +135,9 @@ function BreakdownExplanationDialog({
                                 );
                             })}
                         </div>
-                    </ScrollArea>
+                    </div>
                     {onApplyExemptions && bucketKey && (
-                        <div className="flex items-center justify-between p-4 border-t bg-muted/20 mt-auto">
+                        <div className="flex shrink-0 items-center justify-between p-4 border-t bg-muted/20">
                             <div className="text-xs text-muted-foreground">
                                 <span className="font-medium text-foreground">{stagedDates.length}</span> {stagedDates.length === 1 ? "day" : "days"} exempt
                             </div>
