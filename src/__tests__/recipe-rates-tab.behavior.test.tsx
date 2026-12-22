@@ -56,7 +56,6 @@ beforeEach(() => {
   ]);
   mocks.preview.mockReset().mockResolvedValue([
     { customerId: "khan", customerName: "Khan", recipeId: "chips", recipeName: "Chips 50g", from: "4100.00", to: "4000.00" },
-    { customerId: "khan", customerName: "Khan", recipeId: "nimko", recipeName: "Nimko", from: "900.00", to: null },
   ]);
   mocks.create.mockReset().mockResolvedValue({ id: "g2" });
   mocks.update.mockReset().mockResolvedValue({ id: "g1" });
@@ -88,7 +87,7 @@ const button = (name: string) => screen.getByRole("button", { name }) as HTMLBut
 
 it("opens the shared list for a grouped distributor and saves the rate on the group", async () => {
   await pickDistributor("Ali · Punjab");
-  await screen.findByText("Ali shares these rates with Bilal. A change here applies to all of them.");
+  await screen.findByText("Prices marked Group are shared with Bilal; a change to one applies to all of them. Other prices are Ali's own.");
   await waitFor(() => expect(mocks.rates).toHaveBeenCalledWith({ data: { entityType: "distributor_group", entityId: "g1" } }));
 
   fireEvent.click(await screen.findByRole("button", { name: /^Chips/ }));
@@ -121,21 +120,20 @@ it("shows price changes before creating, and blocks members of other groups", as
   fireEvent.change(screen.getByLabelText("Group name"), { target: { value: " Sindh " } });
   fireEvent.click(screen.getByRole("checkbox", { name: "Omar" }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Khan" }));
-  screen.getByText("Pick which distributor's prices to start with.");
-  fireEvent.change(screen.getByLabelText("Start with prices from"), { target: { value: "omar" } });
+  expect(screen.queryByLabelText("Start with prices from")).toBeNull();
+  fireEvent.change(await screen.findByLabelText("Recipe to add"), { target: { value: "chips" } });
+  fireEvent.change(screen.getByLabelText("Price for the recipe to add"), { target: { value: "4000" } });
+  fireEvent.click(button("Add"));
+  expect((screen.getByLabelText("Chips 50g group price") as HTMLInputElement).value).toBe("4000");
 
   await screen.findByText("PKR 4,100 to PKR 4,000");
-  screen.getByText("PKR 900 removed");
-  expect(mocks.preview).toHaveBeenCalledWith({ data: { sourceCustomerId: "omar", addIds: ["khan", "omar"] } });
+  expect(mocks.preview).toHaveBeenLastCalledWith({ data: { addIds: ["khan", "omar"], removeIds: [], rates: [{ recipeId: "chips", pricePerCarton: "4000" }] } });
 
   fireEvent.click(button("Create group"));
   await waitFor(() => expect(mocks.create).toHaveBeenCalledWith({
     data: {
-      name: "Sindh", memberIds: ["khan", "omar"], sourceCustomerId: "omar",
-      changes: [
-        { customerId: "khan", recipeId: "chips", from: "4100.00", to: "4000.00" },
-        { customerId: "khan", recipeId: "nimko", from: "900.00", to: null },
-      ],
+      name: "Sindh", memberIds: ["khan", "omar"], rates: [{ recipeId: "chips", pricePerCarton: "4000" }],
+      changes: [{ customerId: "khan", recipeId: "chips", from: "4100.00", to: "4000.00" }],
     },
   }));
 });
@@ -143,6 +141,7 @@ it("shows price changes before creating, and blocks members of other groups", as
 it("edits members, and shows a fresh preview when prices changed", async () => {
   await pickDistributor("Punjab (2)");
   fireEvent.click(await screen.findByRole("button", { name: "Edit group" }));
+  expect((await screen.findByLabelText("Chips 50g group price") as HTMLInputElement).value).toBe("4000");
   fireEvent.click(screen.getByRole("checkbox", { name: "Bilal" }));
   screen.getByText("Bilal will leave the group and keep their current prices.");
   fireEvent.click(screen.getByRole("checkbox", { name: "Khan" }));
@@ -156,7 +155,7 @@ it("edits members, and shows a fresh preview when prices changed", async () => {
 
   fireEvent.click(button("Save group"));
   await waitFor(() => expect(mocks.update).toHaveBeenLastCalledWith({
-    data: { id: "g1", name: "Punjab", addIds: ["khan"], removeIds: ["bilal"], changes: [] },
+    data: { id: "g1", name: "Punjab", addIds: ["khan"], removeIds: ["bilal"], rates: [{ recipeId: "chips", pricePerCarton: "4000" }], changes: [] },
   }));
 });
 
@@ -176,7 +175,7 @@ const slowRates = () =>
 it("still confirms when the opened distributor leaves the group", async () => {
   await pickDistributor("Ali · Punjab");
   fireEvent.click(await screen.findByRole("button", { name: "Edit group" }));
-  fireEvent.click(screen.getByRole("checkbox", { name: "Ali" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Ali" }));
   slowRates();
   mocks.groups.mockResolvedValue([{ id: "g1", name: "Punjab", members: [{ id: "bilal", name: "Bilal" }], rateCount: 1 }]);
   fireEvent.click(button("Save group"));

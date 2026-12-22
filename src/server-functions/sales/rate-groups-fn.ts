@@ -13,6 +13,7 @@ const id = z.string().min(1);
 const name = z.string().trim().min(1, "Enter a group name.").max(80);
 const price = z.string().regex(/^\d+\.\d{2}$/).nullable();
 const changes = z.array(z.object({ customerId: id, recipeId: id, from: price, to: price }));
+const rates = z.array(z.object({ recipeId: id, pricePerCarton: z.string().regex(/^\d+(\.\d{1,2})?$/, "Enter every group price as a number.") })).max(2000);
 
 export const getRateGroupsFn = createServerFn()
   .middleware([requireSalesConfigViewMiddleware])
@@ -27,8 +28,9 @@ export const previewRateGroupFn = createServerFn()
     z
       .object({
         groupId: id.optional(),
-        sourceCustomerId: id.optional(),
-        addIds: z.array(id).min(1, "Pick at least one distributor."),
+        addIds: z.array(id),
+        removeIds: z.array(id).default([]),
+        rates,
       })
       .parse(input),
   )
@@ -44,7 +46,7 @@ export const createRateGroupFn = createServerFn({ method: "POST" })
       .object({
         name,
         memberIds: z.array(id).min(1, "Pick at least one distributor."),
-        sourceCustomerId: z.string().min(1, "Pick which distributor's prices to start with."),
+        rates,
         changes,
       })
       .parse(input),
@@ -58,7 +60,7 @@ export const createRateGroupFn = createServerFn({ method: "POST" })
 export const updateRateGroupFn = createServerFn({ method: "POST" })
   .middleware([requireSalesConfigManageMiddleware])
   .inputValidator((input: any) =>
-    z.object({ id, name, addIds: z.array(id), removeIds: z.array(id), changes }).parse(input),
+    z.object({ id, name, addIds: z.array(id), removeIds: z.array(id), rates, changes }).parse(input),
   )
   .handler(async ({ data, context }) => {
     const { db } = await import("@/db");

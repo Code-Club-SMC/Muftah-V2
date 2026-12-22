@@ -90,15 +90,26 @@ export function RecipeRatesTab() {
     !!resolvedEntityId,
   );
 
-  // Build a map: recipeId → { rateId, pricePerCarton } for quick lookup
+  // A grouped distributor also keeps their own prices for recipes the group has no price for.
+  const memberView = !!activeGroup && !!pickedCustomerId;
+  const { data: memberRates } = useGetEntityRecipeRatesForEntity("distributor", pickedCustomerId ?? "", memberView);
+  const defaultOwner: RateOwner = memberView
+    ? { entityType: "distributor", entityId: pickedCustomerId! }
+    : { entityType: rateEntityType, entityId: resolvedEntityId };
+
+  // Build a map: recipeId → the rate and who owns it. Group prices are marked shared.
   const rateMap = useMemo(() => {
-    const map = new Map<string, { id: string; pricePerCarton: number }>();
-    if (!configuredRates) return map;
-    for (const r of configuredRates as any[]) {
-      map.set(r.recipeId, { id: r.id, pricePerCarton: Number(r.pricePerCarton) });
+    const map = new Map<string, ConfiguredRate>();
+    for (const r of (configuredRates ?? []) as any[]) {
+      map.set(r.recipeId, { id: r.id, pricePerCarton: Number(r.pricePerCarton), owner: { entityType: rateEntityType, entityId: resolvedEntityId }, shared: memberView });
+    }
+    if (memberView) {
+      for (const r of (memberRates ?? []) as any[]) {
+        if (!map.has(r.recipeId)) map.set(r.recipeId, { id: r.id, pricePerCarton: Number(r.pricePerCarton), owner: { entityType: "distributor", entityId: pickedCustomerId! }, shared: false });
+      }
     }
     return map;
-  }, [configuredRates]);
+  }, [configuredRates, memberRates, memberView, rateEntityType, resolvedEntityId, pickedCustomerId]);
 
   // Group recipes by product and filter by search
   const groupedRecipes = useMemo(() => {
@@ -279,8 +290,7 @@ export function RecipeRatesTab() {
                   productName={group.productName}
                   recipes={group.recipes}
                   rateMap={rateMap}
-                  entityType={rateEntityType}
-                  entityId={resolvedEntityId}
+                  defaultOwner={defaultOwner}
                 />
               ))
             )}
@@ -291,18 +301,19 @@ export function RecipeRatesTab() {
   );
 }
 
+type RateOwner = { entityType: EntityRecipeRateEntityType; entityId: string };
+type ConfiguredRate = { id: string; pricePerCarton: number; owner: RateOwner; shared: boolean };
+
 function RecipeProductGroup({
   productName,
   recipes,
   rateMap,
-  entityType,
-  entityId,
+  defaultOwner,
 }: {
   productName: string;
   recipes: any[];
-  rateMap: Map<string, { id: string; pricePerCarton: number }>;
-  entityType: EntityRecipeRateEntityType;
-  entityId: string;
+  rateMap: Map<string, ConfiguredRate>;
+  defaultOwner: RateOwner;
 }) {
   const configuredInGroup = recipes.filter((r) => rateMap.has(r.id)).length;
 
@@ -329,8 +340,7 @@ function RecipeProductGroup({
                 key={r.id}
                 recipe={r}
                 configured={rateMap.get(r.id)}
-                entityType={entityType}
-                entityId={entityId}
+                defaultOwner={defaultOwner}
               />
             ))}
           </div>
@@ -343,14 +353,14 @@ function RecipeProductGroup({
 function RecipeRateRow({
   recipe,
   configured,
-  entityType,
-  entityId,
+  defaultOwner,
 }: {
   recipe: any;
-  configured?: { id: string; pricePerCarton: number };
-  entityType: EntityRecipeRateEntityType;
-  entityId: string;
+  configured?: ConfiguredRate;
+  defaultOwner: RateOwner;
 }) {
+  // A group price is saved on the group; anything else on the list that is open.
+  const { entityType, entityId } = configured?.owner ?? defaultOwner;
   const upsert = useUpsertEntityRecipeRate();
   const remove = useDeleteEntityRecipeRate();
   const [editing, setEditing] = useState(false);
@@ -409,7 +419,10 @@ function RecipeRateRow({
   return (
     <div className="flex items-center gap-3 px-4 py-2.5">
       <div className="flex-1 min-w-0">
-        <div className="text-sm font-medium truncate">{recipe.name}</div>
+        <span className="flex items-center gap-2">
+          <span className="text-sm font-medium truncate">{recipe.name}</span>
+          {configured?.shared && <Badge variant="outline" className="text-[10px]">Group</Badge>}
+        </span>
         <div className="text-[11px] text-muted-foreground">
           {containersPerCarton > 0
             ? `${containersPerCarton} packs/carton`

@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -14,6 +16,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { useCreateRateGroup, useRateGroupPreview, useUpdateRateGroup } from "@/hooks/sales/use-rate-groups";
+import { useGetEntityRecipeRatesForEntity } from "@/hooks/sales/use-entity-recipe-rates";
+import { getRecipesFn } from "@/server-functions/sales/sales-config-fn";
 import type { NamedRateChange, RateGroup } from "@/lib/sales/rate-groups";
 
 const rupees = (value: string) =>
@@ -25,17 +29,70 @@ function changeText({ from, to }: NamedRateChange) {
   return `${rupees(from)} to ${rupees(to)}`;
 }
 
+type PriceDraft = { recipeId: string; price: string };
+type RecipeOption = { id: string; name: string; containersPerCarton?: number | null };
+
+const PRICE = /^\d+(\.\d{1,2})?$/;
+const priceOk = (value: string) => PRICE.test(value.trim());
+
+// Waits until typing stops, so the price preview is not fetched on every key.
+function useSettled<T>(value: T, ms = 400) {
+  const [settled, setSettled] = useState(value);
+  const key = JSON.stringify(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, ms]);
+  return settled;
+}
+
 /** Create a group, or edit `group`. Mount it only while open, so every opening starts fresh. */
-export function RateGroupDialog({
+export function RateGroupDialog(props: {
+  group: RateGroup | null;
+  groups: RateGroup[];
+  distributors: { id: string; name: string }[];
+  onClose: () => void;
+  onSaved: (groupId: string) => void;
+}) {
+  const recipesQuery = useQuery({ queryKey: ["all-recipes"], queryFn: () => getRecipesFn() });
+  const groupRates = useGetEntityRecipeRatesForEntity("distributor_group", props.group?.id ?? "", !!props.group);
+  const loading = recipesQuery.isLoading || (!!props.group && groupRates.isLoading);
+  const loadError = recipesQuery.error ?? groupRates.error;
+  if (loading || loadError) {
+    return (
+      <Dialog open onOpenChange={(open) => !open && props.onClose()}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{props.group ? "Edit rate group" : "New rate group"}</DialogTitle>
+            <DialogDescription>{loadError ? `Could not load prices. ${loadError.message}` : "Loading prices..."}</DialogDescription>
+          </DialogHeader>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+  const recipeOptions = ((recipesQuery.data ?? []) as RecipeOption[])
+    .map((r) => ({ id: r.id, name: r.name, containersPerCarton: r.containersPerCarton }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const initial = ((groupRates.data ?? []) as { recipeId: string; pricePerCarton: string }[])
+    .map((row) => ({ recipeId: row.recipeId, price: String(Number(row.pricePerCarton)) }));
+  return <RateGroupForm {...props} recipes={recipeOptions} initialRates={initial} />;
+}
+
+function RateGroupForm({
   group,
   groups,
   distributors,
+  recipes,
+  initialRates,
   onClose,
   onSaved,
 }: {
   group: RateGroup | null;
   groups: RateGroup[];
   distributors: { id: string; name: string }[];
+  recipes: RecipeOption[];
+  initialRates: PriceDraft[];
   onClose: () => void;
   onSaved: (groupId: string) => void;
 }) {
@@ -43,26 +100,29 @@ export function RateGroupDialog({
   const [name, setName] = useState(group?.name ?? "");
   const [search, setSearch] = useState("");
   const [ticked, setTicked] = useState<string[]>(memberIds);
-  const [sourceId, setSourceId] = useState("");
+  const [prices, setPrices] = useState<PriceDraft[]>(initialRates);
+  const [newRecipeId, setNewRecipeId] = useState("");
+  const [newPrice, setNewPrice] = useState("");
   const create = useCreateRateGroup();
   const update = useUpdateRateGroup();
 
   const addIds = ticked.filter((id) => !memberIds.includes(id)).sort();
   const leaving = group?.members.filter((member) => !ticked.includes(member.id)) ?? [];
-  const needsPreview = addIds.length > 0 && (group !== null || sourceId !== "");
-  const preview = useRateGroupPreview(
-    group ? { groupId: group.id, addIds } : { sourceCustomerId: sourceId, addIds },
-    needsPreview,
-  );
-  const previewReady = preview.isSuccess && !preview.isFetching;
-  const changes = needsPreview ? (preview.data ?? []) : [];
+  const pricesValid = prices.every((row) => priceOk(row.price));
+  const rates = prices.map((row) => ({ recipeId: row.recipeId, pricePerCarton: row.price.trim() }));
+  const previewInput = useSettled({ ...(group ? { groupId: group.id } : {}), addIds, removeIds: leaving.map((m) => m.id).sort(), rates });
+  const settled = JSON.stringify(previewInput.rates) === JSON.stringify(rates) && previewInput.addIds.join() === addIds.join();
+  const needsPreview = pricesValid && ticked.length > 0;
+  const preview = useRateGroupPreview(previewInput, needsPreview && settled);
+  const previewReady = needsPreview && settled && preview.isSuccess && !preview.isFetching;
+  const changes = previewReady ? (preview.data ?? []) : [];
 
   const problem = !name.trim()
     ? "Enter a group name."
     : !group && !ticked.length
       ? "Pick at least one distributor."
-      : !group && !sourceId
-        ? "Pick which distributor's prices to start with."
+      : !pricesValid
+        ? "Enter every group price as a number, up to 2 decimals."
         : null;
   const saving = create.isPending || update.isPending;
   const error = create.error ?? update.error ?? preview.error;
@@ -70,10 +130,17 @@ export function RateGroupDialog({
   const otherGroupOf = (id: string) =>
     groups.find((other) => other.id !== group?.id && other.members.some((member) => member.id === id));
   const shown = distributors.filter((d) => d.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const recipeName = (id: string) => recipes.find((r) => r.id === id)?.name ?? "Recipe";
+  const unitOf = (id: string) => (Number(recipes.find((r) => r.id === id)?.containersPerCarton ?? 0) > 0 ? "/carton" : "/pack");
+  const unpriced = recipes.filter((r) => !prices.some((row) => row.recipeId === r.id));
 
-  const toggle = (id: string, on: boolean) => {
+  const toggle = (id: string, on: boolean) =>
     setTicked((ids) => (on ? [...ids, id] : ids.filter((other) => other !== id)));
-    if (!on && id === sourceId) setSourceId("");
+  const addPrice = () => {
+    if (!newRecipeId || !priceOk(newPrice)) return;
+    setPrices((rows) => [...rows, { recipeId: newRecipeId, price: newPrice.trim() }]);
+    setNewRecipeId("");
+    setNewPrice("");
   };
 
   const save = async () => {
@@ -82,9 +149,9 @@ export function RateGroupDialog({
       // Awaited, not a mutate callback: the refreshed list can unmount this form first, which drops those.
       const saved = group
         ? await update.mutateAsync({
-            id: group.id, name: name.trim(), addIds, removeIds: leaving.map((member) => member.id), changes: seen,
+            id: group.id, name: name.trim(), addIds, removeIds: leaving.map((member) => member.id), rates, changes: seen,
           })
-        : await create.mutateAsync({ name: name.trim(), memberIds: addIds, sourceCustomerId: sourceId, changes: seen });
+        : await create.mutateAsync({ name: name.trim(), memberIds: addIds, rates, changes: seen });
       toast.success("Rate group saved");
       onSaved(saved.id);
     } catch {
@@ -98,7 +165,7 @@ export function RateGroupDialog({
         <DialogHeader>
           <DialogTitle>{group ? "Edit rate group" : "New rate group"}</DialogTitle>
           <DialogDescription>
-            Distributors in a group share all recipe rates. Change a rate once and it changes for all of them.
+            Set a price for each recipe the group shares. Only these recipes change for the distributors in it; their other prices stay as they are.
           </DialogDescription>
         </DialogHeader>
 
@@ -138,29 +205,71 @@ export function RateGroupDialog({
             </div>
           </div>
 
-          {!group && (
-            <div className="space-y-1.5">
-              <Label htmlFor="rate-group-source">Start with prices from</Label>
+          <section aria-label="Group prices" className="space-y-1.5">
+            <h4 className="text-sm font-medium">Group prices</h4>
+            {prices.length > 0 && (
+              <ul className="max-h-56 divide-y overflow-y-auto rounded-md border text-sm">
+                {prices.map((row) => (
+                  <li key={row.recipeId} className="flex items-center gap-2 px-3 py-2">
+                    <span className="flex-1 truncate">{recipeName(row.recipeId)}</span>
+                    <Input
+                      aria-label={`${recipeName(row.recipeId)} group price`}
+                      inputMode="decimal"
+                      className="h-8 w-28 text-right tabular-nums"
+                      value={row.price}
+                      disabled={saving}
+                      aria-invalid={!priceOk(row.price)}
+                      onChange={(e) => setPrices((rows) => rows.map((other) => (other.recipeId === row.recipeId ? { ...other, price: e.target.value } : other)))}
+                    />
+                    <span className="w-12 text-xs text-muted-foreground">{unitOf(row.recipeId)}</span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-8 px-2 text-destructive"
+                      aria-label={`Remove ${recipeName(row.recipeId)}`}
+                      disabled={saving}
+                      onClick={() => setPrices((rows) => rows.filter((other) => other.recipeId !== row.recipeId))}
+                    >
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex items-center gap-2">
               <NativeSelect
-                id="rate-group-source"
-                value={sourceId}
-                disabled={!ticked.length || saving}
-                onChange={(e) => setSourceId(e.target.value)}
+                aria-label="Recipe to add"
+                className="min-w-0 flex-1"
+                value={newRecipeId}
+                disabled={saving}
+                onChange={(e) => setNewRecipeId(e.target.value)}
               >
-                <NativeSelectOption value="">Pick a distributor</NativeSelectOption>
-                {distributors
-                  .filter((d) => ticked.includes(d.id))
-                  .map((d) => (
-                    <NativeSelectOption key={d.id} value={d.id}>{d.name}</NativeSelectOption>
-                  ))}
+                <NativeSelectOption value="">Pick a recipe</NativeSelectOption>
+                {unpriced.map((recipe) => (
+                  <NativeSelectOption key={recipe.id} value={recipe.id}>{recipe.name}</NativeSelectOption>
+                ))}
               </NativeSelect>
+              <Input
+                aria-label="Price for the recipe to add"
+                inputMode="decimal"
+                placeholder="Price"
+                className="h-9 w-28 text-right tabular-nums"
+                value={newPrice}
+                disabled={saving}
+                onChange={(e) => setNewPrice(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addPrice(); } }}
+              />
+              <Button size="sm" variant="outline" onClick={addPrice} disabled={saving || !newRecipeId || !priceOk(newPrice)}>
+                <Plus className="size-3.5 mr-1" />Add
+              </Button>
             </div>
-          )}
+            {!prices.length && <p className="text-xs text-muted-foreground">No group prices yet. Pick a recipe and type its price.</p>}
+          </section>
 
           {needsPreview && (
             <section aria-label="Price changes" className="space-y-1.5">
               <h4 className="text-sm font-medium">Price changes</h4>
-              {preview.isFetching ? (
+              {!previewReady ? (
                 <p className="text-sm text-muted-foreground">Checking prices...</p>
               ) : previewReady && !changes.length ? (
                 <p className="text-sm text-muted-foreground">No prices will change.</p>
@@ -189,7 +298,7 @@ export function RateGroupDialog({
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={saving}>Cancel</Button>
-          <Button onClick={save} disabled={!!problem || saving || (needsPreview && !previewReady)}>
+          <Button onClick={save} disabled={!!problem || saving || (needsPreview && !previewReady) || !!preview.error}>
             {group ? "Save group" : "Create group"}
           </Button>
         </DialogFooter>

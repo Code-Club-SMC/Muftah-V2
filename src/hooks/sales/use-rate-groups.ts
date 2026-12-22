@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { entityRecipeRateKeys } from "@/hooks/sales/use-entity-recipe-rates";
-import type { CreateRateGroupInput, UpdateRateGroupInput } from "@/lib/sales/rate-groups";
+import type { CreateRateGroupInput, RateGroupPreviewInput, UpdateRateGroupInput } from "@/lib/sales/rate-groups";
 import {
   createRateGroupFn,
   deleteRateGroupFn,
@@ -18,7 +18,7 @@ export function useRateGroups(enabled = true) {
 }
 
 export function useRateGroupPreview(
-  input: { groupId?: string; sourceCustomerId?: string; addIds: string[] },
+  input: RateGroupPreviewInput,
   enabled: boolean,
 ) {
   return useQuery({

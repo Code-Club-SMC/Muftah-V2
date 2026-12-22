@@ -27,8 +27,8 @@ function groupNote(group: RateGroup, pickedCustomerId: string | null) {
   }
   const others = group.members.filter((member) => member.id !== picked.id).map((member) => member.name);
   return others.length
-    ? `${picked.name} shares these rates with ${nameList.format(others)}. A change here applies to all of them.`
-    : `${picked.name} is the only distributor in this group.`;
+    ? `Prices marked Group are shared with ${nameList.format(others)}; a change to one applies to all of them. Other prices are ${picked.name}'s own.`
+    : `${picked.name} is the only distributor in this group. Prices marked Group belong to the group; others are ${picked.name}'s own.`;
 }
 
 export function RateGroupPanel({

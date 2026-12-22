@@ -22,7 +22,8 @@ export type RateGroup = {
 export type CreateRateGroupInput = {
   name: string;
   memberIds: string[];
-  sourceCustomerId: string;
+  /** The group's price list, set by hand. */
+  rates: RateLine[];
   /** The changes the user saw. Saving is refused if they no longer match. */
   changes: RateChange[];
 };
@@ -32,8 +33,12 @@ export type UpdateRateGroupInput = {
   name: string;
   addIds: string[];
   removeIds: string[];
+  /** The group's whole price list after this save. */
+  rates: RateLine[];
   changes: RateChange[];
 };
+
+export type RateGroupPreviewInput = { groupId?: string; addIds: string[]; removeIds: string[]; rates: RateLine[] };
 
 export const ratePrice = (value: string | number) => new Big(value).toFixed(2);
 
@@ -49,6 +54,33 @@ export function compareRates(customerId: string, current: RateLine[], target: Ra
       to: after.get(recipeId) ?? null,
     }))
     .filter((change) => change.from !== change.to);
+}
+
+/**
+ * What a group's price list does to one member. Only the group's recipes are touched:
+ * each one gets the group price, and a recipe taken off the group loses its price for members
+ * who were already in the group. Every other price the member has stays as it is.
+ * Example: Inayat has Nice 4 Kg 1,100 and Nice 5 Kg 1,300; the group sets Nice 4 Kg 1,000.
+ * Only Nice 4 Kg changes (1,100 to 1,000). Nice 5 Kg stays 1,300.
+ */
+export function groupRateChanges(input: { customerId: string; current: RateLine[]; target: RateLine[]; removed: string[] }): RateChange[] {
+  const before = new Map(input.current.map((line) => [line.recipeId, ratePrice(line.pricePerCarton)]));
+  const set = input.target.map((line) => ({ recipeId: line.recipeId, to: ratePrice(line.pricePerCarton) as string | null }));
+  const cleared = input.removed.filter((recipeId) => !input.target.some((line) => line.recipeId === recipeId)).map((recipeId) => ({ recipeId, to: null }));
+  return [...set, ...cleared]
+    .map(({ recipeId, to }) => ({ customerId: input.customerId, recipeId, from: before.get(recipeId) ?? null, to }))
+    .filter((change) => change.from !== change.to);
+}
+
+/** Refuses a recipe twice or a price that is not a number zero or above. */
+export function checkRateLines(rates: RateLine[]) {
+  const ids = rates.map((line) => line.recipeId);
+  if (new Set(ids).size !== ids.length) throw new Error("Each recipe can have only one group price.");
+  for (const line of rates) {
+    let price: Big;
+    try { price = new Big(line.pricePerCarton); } catch { throw new Error("Enter every group price as a number."); }
+    if (price.lt(0)) throw new Error("A group price can't be below zero.");
+  }
 }
 
 /** True when both lists hold the same changes, in any order. */

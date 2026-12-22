@@ -44,9 +44,10 @@ async function setup(tx: Tx) {
       (await tx.select().from(entityRecipeRates).where(eq(entityRecipeRates.entityId, entityId)))
         .map((row) => [row.recipeId === chips.id ? "chips" : "nimko", row.pricePerCarton]),
     );
-  const create = async (name: string, memberIds: string[], sourceCustomerId: string) =>
+  const chipsAt = (price: string) => [{ recipeId: chips.id, pricePerCarton: price }];
+  const create = async (name: string, memberIds: string[], groupRates = chipsAt("4000")) =>
     createRateGroupCore(tx, {
-      name, memberIds, sourceCustomerId, changes: await previewRateGroupCore(tx, { sourceCustomerId, addIds: memberIds }),
+      name, memberIds, rates: groupRates, changes: await previewRateGroupCore(tx, { addIds: memberIds, removeIds: [], rates: groupRates }),
     }, actor.id);
   const groupOf = async (customerId: string) =>
     (await tx.select().from(customers).where(eq(customers.id, customerId)))[0].rateGroupId;
@@ -54,22 +55,23 @@ async function setup(tx: Tx) {
   await save(ali.id, chips.id, 4000);
   await save(khan.id, chips.id, 4100);
   await save(khan.id, nimko.id, 900);
-  return { id, actor, chips, nimko, ali, bilal, khan, shop, save, rates, create, groupOf };
+  return { id, actor, chips, nimko, ali, bilal, khan, shop, save, rates, create, groupOf, chipsAt };
 }
 
 // A savepoint, so a database error does not end the test's own transaction.
 const refused = (tx: Tx, run: (inner: Tx) => Promise<unknown>) => expect(tx.transaction(run)).rejects;
 
 describe.skipIf(!process.env.TEST_DATABASE_URL)("distributor rate groups", () => {
-  it("creates a group and copies the chosen distributor's list to every member", () => withRollback(async (tx) => {
+  it("creates a group with typed prices and changes only those recipes for each member", () => withRollback(async (tx) => {
     const f = await setup(tx);
-    expect(await previewRateGroupCore(tx, { sourceCustomerId: f.ali.id, addIds: [f.ali.id, f.bilal.id, f.khan.id] })).toEqual([
+    expect(await previewRateGroupCore(tx, { addIds: [f.ali.id, f.bilal.id, f.khan.id], removeIds: [], rates: f.chipsAt("4000") })).toEqual([
       { customerId: f.bilal.id, customerName: "Bilal", recipeId: f.chips.id, recipeName: f.chips.name, from: null, to: "4000.00" },
       { customerId: f.khan.id, customerName: "Khan", recipeId: f.chips.id, recipeName: f.chips.name, from: "4100.00", to: "4000.00" },
-      { customerId: f.khan.id, customerName: "Khan", recipeId: f.nimko.id, recipeName: f.nimko.name, from: "900.00", to: null },
     ]);
-    const group = await f.create(f.id, [f.ali.id, f.bilal.id, f.khan.id], f.ali.id);
-    for (const owner of [group.id, f.ali.id, f.bilal.id, f.khan.id]) expect(await f.rates(owner)).toEqual({ chips: "4000.00" });
+    const group = await f.create(f.id, [f.ali.id, f.bilal.id, f.khan.id]);
+    for (const owner of [group.id, f.ali.id, f.bilal.id]) expect(await f.rates(owner)).toEqual({ chips: "4000.00" });
+    // Khan's own Nimko price is not a group recipe, so it stays.
+    expect(await f.rates(f.khan.id)).toEqual({ chips: "4000.00", nimko: "900.00" });
     expect((await listRateGroupsCore(tx)).find((row) => row.id === group.id)).toEqual({
       id: group.id, name: f.id, rateCount: 1,
       members: [{ id: f.ali.id, name: "Ali" }, { id: f.bilal.id, name: "Bilal" }, { id: f.khan.id, name: "Khan" }],
@@ -78,7 +80,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("distributor rate groups", () =>
 
   it("sets, changes and removes a rate for every member, and only for them", () => withRollback(async (tx) => {
     const f = await setup(tx);
-    const group = await f.create(f.id, [f.ali.id, f.bilal.id], f.ali.id);
+    const group = await f.create(f.id, [f.ali.id, f.bilal.id]);
     await f.save(group.id, f.chips.id, 4200, "distributor_group");
     await f.save(group.id, f.nimko.id, 950.5, "distributor_group");
     for (const owner of [group.id, f.ali.id, f.bilal.id]) expect(await f.rates(owner)).toEqual({ chips: "4200.00", nimko: "950.50" });
@@ -91,7 +93,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("distributor rate groups", () =>
 
   it("gives a member's new invoice the group rate", () => withRollback(async (tx) => {
     const f = await setup(tx);
-    const group = await f.create(f.id, [f.ali.id, f.bilal.id], f.ali.id);
+    const group = await f.create(f.id, [f.ali.id, f.bilal.id]);
     await f.save(group.id, f.chips.id, 4200, "distributor_group");
     const prices = await buildConfiguredRecipePriceMap({ tx, customerType: "distributor", customerId: f.bilal.id });
     expect(prices.get(f.chips.id)).toBe(420); // 4200 for a carton of 10 packs
@@ -99,7 +101,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("distributor rate groups", () =>
 
   it("changes nobody when a write fails", () => withRollback(async (tx) => {
     const f = await setup(tx);
-    const group = await f.create(f.id, [f.ali.id, f.bilal.id], f.ali.id);
+    const group = await f.create(f.id, [f.ali.id, f.bilal.id]);
     // Too big for the price column.
     await refused(tx, (inner) => saveRateCore(inner, { entityType: "distributor_group", entityId: group.id, recipeId: f.chips.id, pricePerCarton: 1e11 }, null)).toThrow();
     for (const owner of [group.id, f.ali.id, f.bilal.id]) expect(await f.rates(owner)).toEqual({ chips: "4000.00" });
@@ -107,17 +109,17 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("distributor rate groups", () =>
 
   it("joining takes the group's list; leaving and deleting keep prices", () => withRollback(async (tx) => {
     const f = await setup(tx);
-    const group = await f.create(f.id, [f.ali.id, f.bilal.id], f.ali.id);
-    const changes = await previewRateGroupCore(tx, { groupId: group.id, addIds: [f.khan.id] });
-    await updateRateGroupCore(tx, { id: group.id, name: `${f.id} new`, addIds: [f.khan.id], removeIds: [], changes }, f.actor.id);
-    expect(await f.rates(f.khan.id)).toEqual({ chips: "4000.00" });
+    const group = await f.create(f.id, [f.ali.id, f.bilal.id]);
+    const changes = await previewRateGroupCore(tx, { groupId: group.id, addIds: [f.khan.id], removeIds: [], rates: f.chipsAt("4000") });
+    await updateRateGroupCore(tx, { id: group.id, name: `${f.id} new`, addIds: [f.khan.id], removeIds: [], rates: f.chipsAt("4000"), changes }, f.actor.id);
+    expect(await f.rates(f.khan.id)).toEqual({ chips: "4000.00", nimko: "900.00" });
     expect(await f.groupOf(f.khan.id)).toBe(group.id);
 
-    await updateRateGroupCore(tx, { id: group.id, name: f.id, addIds: [], removeIds: [f.khan.id], changes: [] }, f.actor.id);
+    await updateRateGroupCore(tx, { id: group.id, name: f.id, addIds: [], removeIds: [f.khan.id], rates: f.chipsAt("4000"), changes: [] }, f.actor.id);
     await f.save(group.id, f.chips.id, 4200, "distributor_group");
-    expect(await f.rates(f.khan.id)).toEqual({ chips: "4000.00" });
+    expect(await f.rates(f.khan.id)).toEqual({ chips: "4000.00", nimko: "900.00" });
     await f.save(f.khan.id, f.chips.id, 4300);
-    expect(await f.rates(f.khan.id)).toEqual({ chips: "4300.00" });
+    expect(await f.rates(f.khan.id)).toEqual({ chips: "4300.00", nimko: "900.00" });
 
     await deleteRateGroupCore(tx, group.id);
     expect(await f.rates(group.id)).toEqual({});
@@ -128,56 +130,75 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("distributor rate groups", () =>
 
   it("keeps the price list of a group with no members", () => withRollback(async (tx) => {
     const f = await setup(tx);
-    const group = await f.create(f.id, [f.ali.id], f.ali.id);
-    await updateRateGroupCore(tx, { id: group.id, name: f.id, addIds: [], removeIds: [f.ali.id], changes: [] }, f.actor.id);
-    const changes = await previewRateGroupCore(tx, { groupId: group.id, addIds: [f.bilal.id] });
-    await updateRateGroupCore(tx, { id: group.id, name: f.id, addIds: [f.bilal.id], removeIds: [], changes }, f.actor.id);
+    const group = await f.create(f.id, [f.ali.id]);
+    await updateRateGroupCore(tx, { id: group.id, name: f.id, addIds: [], removeIds: [f.ali.id], rates: f.chipsAt("4000"), changes: [] }, f.actor.id);
+    const changes = await previewRateGroupCore(tx, { groupId: group.id, addIds: [f.bilal.id], removeIds: [], rates: f.chipsAt("4000") });
+    await updateRateGroupCore(tx, { id: group.id, name: f.id, addIds: [f.bilal.id], removeIds: [], rates: f.chipsAt("4000"), changes }, f.actor.id);
     expect(await f.rates(f.bilal.id)).toEqual({ chips: "4000.00" });
   }));
 
-  it("refuses bad members, names and starting distributors", () => withRollback(async (tx) => {
+  it("refuses bad members, names and prices", () => withRollback(async (tx) => {
     const f = await setup(tx);
-    const group = await f.create(f.id, [f.khan.id], f.khan.id);
-    const make = (input: { name?: string; memberIds: string[]; sourceCustomerId: string }) =>
-      refused(tx, (inner) => createRateGroupCore(inner, { name: randomUUID(), changes: [], ...input }, null));
-    await make({ memberIds: [f.ali.id, f.khan.id], sourceCustomerId: f.ali.id }).toThrow(`Khan is already in the group ${f.id}.`);
-    await make({ memberIds: [f.ali.id, f.shop.id], sourceCustomerId: f.ali.id }).toThrow("Only distributors can join a rate group.");
-    await make({ memberIds: [f.ali.id], sourceCustomerId: f.bilal.id }).toThrow("Pick which distributor's prices to start with.");
-    await make({ name: f.id.toUpperCase(), memberIds: [f.ali.id], sourceCustomerId: f.ali.id }).toThrow("A group with this name already exists.");
+    const group = await f.create(f.id, [f.khan.id]);
+    const make = (input: { name?: string; memberIds: string[]; rates?: { recipeId: string; pricePerCarton: string }[] }) =>
+      refused(tx, (inner) => createRateGroupCore(inner, { name: randomUUID(), changes: [], rates: [], ...input }, null));
+    await make({ memberIds: [f.ali.id, f.khan.id] }).toThrow(`Khan is already in the group ${f.id}.`);
+    await make({ memberIds: [f.ali.id, f.shop.id] }).toThrow("Only distributors can join a rate group.");
+    await make({ memberIds: [f.ali.id], rates: [...f.chipsAt("1"), ...f.chipsAt("2")] }).toThrow("Each recipe can have only one group price.");
+    await make({ name: f.id.toUpperCase(), memberIds: [f.ali.id] }).toThrow("A group with this name already exists.");
     expect(await f.groupOf(f.ali.id)).toBeNull();
-    const other = await f.create(randomUUID(), [f.ali.id], f.ali.id);
-    await refused(tx, (inner) => updateRateGroupCore(inner, { id: other.id, name: f.id, addIds: [], removeIds: [], changes: [] }, null))
+    const other = await f.create(randomUUID(), [f.ali.id]);
+    await refused(tx, (inner) => updateRateGroupCore(inner, { id: other.id, name: f.id, addIds: [], removeIds: [], rates: f.chipsAt("4000"), changes: [] }, null))
       .toThrow("A group with this name already exists.");
     expect(group.id).not.toBe(other.id);
   }));
 
-  it("does not let a grouped distributor's rate change or go alone", () => withRollback(async (tx) => {
+  it("does not let a grouped distributor change a group recipe alone, but keeps their other prices their own", () => withRollback(async (tx) => {
     const f = await setup(tx);
-    await f.create(f.id, [f.ali.id, f.bilal.id], f.ali.id);
-    const message = `Ali's rates are shared with the group ${f.id}. Change the group's rate instead.`;
+    await f.create(f.id, [f.ali.id, f.bilal.id]);
+    const message = `Ali's rate for this recipe is shared with the group ${f.id}. Change the group's rate instead.`;
     await refused(tx, () => f.save(f.ali.id, f.chips.id, 1)).toThrow(message);
     const [row] = await tx.select().from(entityRecipeRates).where(eq(entityRecipeRates.entityId, f.ali.id));
     await refused(tx, (inner) => removeRateCore(inner, row.id)).toThrow(message);
+    await f.save(f.ali.id, f.nimko.id, 800);
+    expect(await f.rates(f.ali.id)).toEqual({ chips: "4000.00", nimko: "800.00" });
+    expect(await f.rates(f.bilal.id)).toEqual({ chips: "4000.00" });
+    const [own] = await tx.select().from(entityRecipeRates).where(and(eq(entityRecipeRates.entityId, f.ali.id), eq(entityRecipeRates.recipeId, f.nimko.id)));
+    await removeRateCore(tx, own.id);
     expect(await f.rates(f.ali.id)).toEqual({ chips: "4000.00" });
+  }));
+
+  it("edits the group's prices: changed and added recipes reach every member, a dropped one leaves current members", () => withRollback(async (tx) => {
+    const f = await setup(tx);
+    const group = await f.create(f.id, [f.ali.id, f.bilal.id]);
+    await f.save(f.ali.id, f.nimko.id, 800);
+    const rates = [{ recipeId: f.nimko.id, pricePerCarton: "950" }];
+    const changes = await previewRateGroupCore(tx, { groupId: group.id, addIds: [f.khan.id], removeIds: [], rates });
+    expect(changes.map((c) => [c.customerName, c.recipeId === f.chips.id ? "chips" : "nimko", c.from, c.to])).toEqual([
+      ["Ali", "chips", "4000.00", null], ["Ali", "nimko", "800.00", "950.00"],
+      ["Bilal", "chips", "4000.00", null], ["Bilal", "nimko", null, "950.00"],
+      ["Khan", "nimko", "900.00", "950.00"],
+    ]);
+    await updateRateGroupCore(tx, { id: group.id, name: f.id, addIds: [f.khan.id], removeIds: [], rates, changes }, f.actor.id);
+    for (const owner of [group.id, f.ali.id, f.bilal.id]) expect(await f.rates(owner)).toEqual({ nimko: "950.00" });
+    // Khan joined now: his own Chips price was never a group price, so it stays.
+    expect(await f.rates(f.khan.id)).toEqual({ chips: "4100.00", nimko: "950.00" });
   }));
 
   it("refuses a save when prices changed after the preview", () => withRollback(async (tx) => {
     const f = await setup(tx);
-    const group = await f.create(f.id, [f.ali.id], f.ali.id);
-    const changes = await previewRateGroupCore(tx, { groupId: group.id, addIds: [f.khan.id] });
-    const join = (inner: Tx) => updateRateGroupCore(inner, { id: group.id, name: f.id, addIds: [f.khan.id], removeIds: [], changes }, null);
+    const group = await f.create(f.id, [f.ali.id]);
+    const changes = await previewRateGroupCore(tx, { groupId: group.id, addIds: [f.khan.id], removeIds: [], rates: f.chipsAt("4000") });
+    const join = (inner: Tx) => updateRateGroupCore(inner, { id: group.id, name: f.id, addIds: [f.khan.id], removeIds: [], rates: f.chipsAt("4000"), changes }, null);
     const stale = "Prices changed since you checked. Look at the list again.";
     await f.save(f.khan.id, f.chips.id, 4150);
     await refused(tx, join).toThrow(stale);
-    await f.save(f.khan.id, f.chips.id, 4100);
-    await f.save(group.id, f.chips.id, 4200, "distributor_group");
-    await refused(tx, join).toThrow(stale);
-    expect(await f.rates(f.khan.id)).toEqual({ chips: "4100.00", nimko: "900.00" });
+    expect(await f.rates(f.khan.id)).toEqual({ chips: "4150.00", nimko: "900.00" });
   }));
 
   it("takes a customer out when they stop being a distributor", () => withRollback(async (tx) => {
     const f = await setup(tx);
-    const group = await f.create(f.id, [f.ali.id, f.bilal.id], f.ali.id);
+    const group = await f.create(f.id, [f.ali.id, f.bilal.id]);
     await tx.update(customers).set(customerTypeUpdate("retailer")).where(eq(customers.id, f.bilal.id));
     await f.save(group.id, f.chips.id, 4200, "distributor_group");
     expect(await f.rates(f.bilal.id)).toEqual({ chips: "4000.00" });
