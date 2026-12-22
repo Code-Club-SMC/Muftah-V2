@@ -15,6 +15,7 @@ import {
   TrendingUp,
   Edit,
   Plus,
+  History,
 } from "lucide-react";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { GenericEmpty } from "@/components/custom/empty";
@@ -24,6 +25,8 @@ import { cn } from "@/lib/utils";
 import { DataTable } from "@/components/custom/data-table";
 import { motion, Variants } from "framer-motion";
 import { SharpKPICard } from "../attendance/SharpINteractiveKpiCard";
+import { AdvanceBalanceCell, AdvanceHistorySheet } from "./advance-history";
+import type { SalaryAdvanceWithHistory } from "@/server-functions/hr/advances/advances-fn";
 
 // ── Animation Variants ─────────────────────────────────────────────────────
 
@@ -62,6 +65,15 @@ const statusConfig: Record<string, { label: string; className: string }> = {
     className:
       "bg-blue-500/10 text-blue-600 border-blue-500/20 dark:text-blue-400",
   },
+  settled: {
+    label: "Paid back",
+    className:
+      "bg-blue-500/10 text-blue-600 border-blue-500/20 dark:text-blue-400",
+  },
+  cancelled: {
+    label: "Cancelled",
+    className: "bg-muted text-muted-foreground",
+  },
   rejected: {
     label: "Rejected",
     className:
@@ -75,6 +87,7 @@ export function AdvancesContainer() {
   const [searchQuery, setSearchQuery] = useState("");
   const [isRequestDialogOpen, setIsRequestDialogOpen] = useState(false);
   const [advanceToEdit, setAdvanceToEdit] = useState<any>(null);
+  const [historyId, setHistoryId] = useState<string | null>(null);
 
   const rejectMutate = useRejectSalaryAdvance();
 
@@ -89,9 +102,11 @@ export function AdvancesContainer() {
     .filter((a) => a.status === "pending")
     .reduce((s, a) => s + parseFloat(a.amount), 0);
   const approvedSum = advances
-    .filter((a) => a.status === "approved" || a.status === "deducted")
+    .filter((a) => a.given)
     .reduce((s, a) => s + parseFloat(a.amount), 0);
-  const totalSum = advances.reduce((s, a) => s + parseFloat(a.amount), 0);
+  const leftSum = advances.reduce((s, a) => s + parseFloat(a.left), 0);
+  const owingCount = advances.filter((a) => parseFloat(a.left) > 0).length;
+  const historyAdvance: SalaryAdvanceWithHistory | null = advances.find((a) => a.id === historyId) ?? null;
 
   const filteredAdvances = useMemo(() => {
     if (!searchQuery.trim()) return advances;
@@ -162,6 +177,11 @@ export function AdvancesContainer() {
         ),
       },
       {
+        id: "balance",
+        header: "Paid back",
+        cell: ({ row }) => <AdvanceBalanceCell advance={row.original} />,
+      },
+      {
         id: "status",
         header: "Status",
         cell: ({ row }) => {
@@ -187,7 +207,15 @@ export function AdvancesContainer() {
         id: "actions",
         header: "",
         cell: ({ row }) => {
-          if (row.original.status !== "pending") return null;
+          if (row.original.status !== "pending")
+            return (
+              <div className="flex justify-end pr-2">
+                <Button size="sm" variant="outline" className="h-8 gap-1.5 rounded-none shadow-none" onClick={() => setHistoryId(row.original.id)}>
+                  <History className="size-3.5" />
+                  <span className="text-[10px] font-bold uppercase">History</span>
+                </Button>
+              </div>
+            );
           return (
             <div className="flex items-center gap-2 justify-end pr-2">
               <Button
@@ -292,14 +320,14 @@ export function AdvancesContainer() {
         <SharpKPICard
           title="Total Paid Out"
           value={`PKR ${Math.round(approvedSum).toLocaleString()}`}
-          subtext="Approved & Deducted"
+          subtext="All advances given"
           icon={CheckCircle2}
           theme="emerald"
         />
         <SharpKPICard
-          title="Grand Total"
-          value={`PKR ${Math.round(totalSum).toLocaleString()}`}
-          subtext="All time advance value"
+          title="Left to Recover"
+          value={`PKR ${Math.round(leftSum).toLocaleString()}`}
+          subtext={`${owingCount} advance${owingCount !== 1 ? "s" : ""} still owed`}
           icon={TrendingUp}
           theme="violet"
         />
@@ -329,6 +357,8 @@ export function AdvancesContainer() {
           }
         />
       </motion.div>
+
+      <AdvanceHistorySheet advance={historyAdvance} onOpenChange={(open) => !open && setHistoryId(null)} />
 
       <ApproveAdvanceDialog
         open={!!approveId}

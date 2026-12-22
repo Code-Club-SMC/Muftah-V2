@@ -26,6 +26,7 @@ import {
   Banknote,
   Briefcase,
   CalendarClock,
+  HandCoins,
   LayoutDashboard,
   Receipt,
   ArrowUpRight,
@@ -45,6 +46,7 @@ import { OrderBookerAttendanceLog } from "@/components/hr/attendance/order-booke
 import { SalesmanAttendanceLog } from "@/components/hr/attendance/salesman-attendance-log";
 import { DriverAttendanceLog } from "@/components/hr/attendance/driver-attendance-log";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { EmployeeAdvances } from "@/components/hr/advances/employee-advances";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -297,7 +299,7 @@ export const EmployeeDetailView = () => {
 
       {/* ── Tabs ───────────────────────────────────────────────────────────── */}
       <Tabs defaultValue="overview" className="w-full">
-        <TabsList className="grid grid-cols-3 w-full md:w-[500px]">
+        <TabsList className="grid grid-cols-4 w-full md:w-[640px]">
           <TabsTrigger value="overview" className="flex items-center gap-2">
             <LayoutDashboard className="size-4" />
             Overview
@@ -309,6 +311,10 @@ export const EmployeeDetailView = () => {
           <TabsTrigger value="attendance" className="flex items-center gap-2">
             <CalendarClock className="size-4" />
             Attendance
+          </TabsTrigger>
+          <TabsTrigger value="advances" className="flex items-center gap-2">
+            <HandCoins className="size-4" />
+            Advances
           </TabsTrigger>
         </TabsList>
 
@@ -747,6 +753,11 @@ export const EmployeeDetailView = () => {
           ) : (
             <EmployeeAttendanceLog employeeId={employee.id} showHeader={false} />
           )}
+        </TabsContent>
+
+        {/* ═══════════════════ ADVANCES TAB ═══════════════════════════════ */}
+        <TabsContent value="advances" className="mt-6">
+          <EmployeeAdvances employeeId={employee.id} />
         </TabsContent>
       </Tabs>
 

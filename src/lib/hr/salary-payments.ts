@@ -112,8 +112,9 @@ export function salaryReversalDescription(employeeName: string, payrollMonth: st
   return `Reversal of salary — ${employeeName} — ${payrollMonthLabel(payrollMonth)} — ${reason}`;
 }
 
+export const OVERPAID_RECOVERY_PREFIX = "Salary overpaid for ";
 export function overpaidRecoveryReason(payrollMonth: string): string {
-  return `Salary overpaid for ${payrollMonthLabel(payrollMonth)} — taken back from the next salary`;
+  return `${OVERPAID_RECOVERY_PREFIX}${payrollMonthLabel(payrollMonth)} — taken back from the next salary`;
 }
 
 export function shortfallMessage(walletName: string, balance: string, needed: string): string {

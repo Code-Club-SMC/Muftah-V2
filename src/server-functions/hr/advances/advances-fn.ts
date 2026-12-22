@@ -7,39 +7,61 @@ import {
   requireHrViewMiddleware,
 } from "@/lib/middlewares";
 import { z } from "zod";
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, sql, type SQL } from "drizzle-orm";
+import { advanceBalance, isOverpaidRecovery } from "@/lib/hr/advance-history";
 import { createId } from "@paralleldrive/cuid2";
 import { logActivityQuiet } from "@/lib/activity-logger.server";
 
+// Every advance with its history: who approved it, the wallet it was given from, each salary cut
+// that paid it back (by payroll month), and what is left.
+async function advancesWithHistory(where: SQL | undefined, limit: number) {
+  const rows = await db.query.salaryAdvances.findMany({
+    where,
+    with: {
+      employee: { columns: { id: true, employeeCode: true, firstName: true, lastName: true, designation: true } },
+      approver: { columns: { id: true, name: true } },
+      installments: {
+        columns: { amount: true, installmentNo: true },
+        with: { payslip: { columns: { id: true }, with: { payroll: { columns: { month: true } } } } },
+      },
+      payslip: { columns: { id: true }, with: { payroll: { columns: { month: true } } } },
+    },
+    orderBy: (salaryAdvances, { desc }) => [desc(salaryAdvances.createdAt)],
+    limit,
+  });
+  const walletIds = [...new Set(rows.map((row) => row.walletId).filter((id): id is string => !!id))];
+  const walletRows = walletIds.length ? await db.select({ id: wallets.id, name: wallets.name }).from(wallets).where(inArray(wallets.id, walletIds)) : [];
+  return rows.map(({ installments, payslip, ...row }) => ({
+    ...row,
+    walletName: walletRows.find((wallet) => wallet.id === row.walletId)?.name ?? null,
+    overpaidRecovery: isOverpaidRecovery(row.reason),
+    ...advanceBalance({
+      amount: row.amount,
+      status: row.status,
+      installmentMonths: row.installmentMonths,
+      installmentAmount: row.installmentAmount,
+      cuts: installments.map((cut) => ({ payrollMonth: cut.payslip?.payroll?.month ?? "", amount: cut.amount, installmentNo: cut.installmentNo })),
+      legacyCutMonth: payslip?.payroll?.month ?? null,
+    }),
+  }));
+}
+export type SalaryAdvanceWithHistory = Awaited<ReturnType<typeof advancesWithHistory>>[number];
+
 /**
- * List all salary advances, with pagination
+ * List all salary advances with their history
  */
 export const listSalaryAdvancesFn = createServerFn()
   .middleware([requireHrViewMiddleware])
   .inputValidator(z.object({ limit: z.number().optional().default(50) }))
-  .handler(async ({ data }) => {
-    return await db.query.salaryAdvances.findMany({
-      with: {
-        employee: {
-          columns: {
-            id: true,
-            employeeCode: true,
-            firstName: true,
-            lastName: true,
-            designation: true,
-          },
-        },
-        approver: {
-          columns: {
-            id: true,
-            name: true,
-          },
-        },
-      },
-      orderBy: (salaryAdvances, { desc }) => [desc(salaryAdvances.createdAt)],
-      limit: data.limit,
-    });
-  });
+  .handler(async ({ data }) => advancesWithHistory(undefined, data.limit));
+
+/**
+ * One employee's salary advances with their history
+ */
+export const listEmployeeAdvancesFn = createServerFn()
+  .middleware([requireHrViewMiddleware])
+  .inputValidator(z.object({ employeeId: z.string().min(1) }))
+  .handler(async ({ data }) => advancesWithHistory(eq(salaryAdvances.employeeId, data.employeeId), 500));
 
 /**
  * Request/Create a new salary advance
