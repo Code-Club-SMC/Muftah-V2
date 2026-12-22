@@ -10,7 +10,7 @@ import {
   requireFinanceViewMiddleware,
 } from "@/lib/middlewares";
 import { createServerFn } from "@tanstack/react-start";
-import { and, count, eq } from "drizzle-orm";
+import { and, count, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import { createId } from "@paralleldrive/cuid2";
 
@@ -32,6 +32,31 @@ const toSlug = (name: string) =>
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "");
 
+// Made and re-shown automatically by purchase screens; renaming or hiding it would only make a duplicate.
+const SYSTEM_CATEGORY_SLUG = "supplier-purchase";
+
+async function assertNameFree(slug: string, exceptId?: string) {
+  if (!slug) throw new Error("Category name needs at least one letter or number");
+  const clash = await db.query.expenseCategories.findFirst({
+    where: exceptId
+      ? and(eq(expenseCategories.slug, slug), ne(expenseCategories.id, exceptId))
+      : eq(expenseCategories.slug, slug),
+    columns: { name: true },
+  });
+  if (clash) throw new Error(`"${clash.name}" already exists`);
+}
+
+async function assertNotSystemCategory(id: string) {
+  const category = await db.query.expenseCategories.findFirst({
+    where: eq(expenseCategories.id, id),
+    columns: { slug: true },
+  });
+  if (!category) throw new Error("Category not found");
+  if (category.slug === SYSTEM_CATEGORY_SLUG) {
+    throw new Error("Supplier Purchase is managed automatically and cannot be changed");
+  }
+}
+
 // ── List Categories ────────────────────────────────────────────────────────
 export const listExpenseCategoriesFn = createServerFn()
   .middleware([requireFinanceViewMiddleware])
@@ -49,9 +74,17 @@ export const listExpenseCategoriesFn = createServerFn()
 export const listAllExpenseCategoriesFn = createServerFn()
   .middleware([requireFinanceManageMiddleware])
   .handler(async () => {
-    return db.query.expenseCategories.findMany({
+    const categories = await db.query.expenseCategories.findMany({
       orderBy: (t, { asc }) => [asc(t.sortOrder), asc(t.name)],
+      with: {
+        fields: { where: eq(categoryFields.isActive, true), columns: { id: true } },
+      },
     });
+    return categories.map(({ fields, ...category }) => ({
+      ...category,
+      isSystem: category.slug === SYSTEM_CATEGORY_SLUG,
+      activeFieldCount: fields.length,
+    }));
   });
 
 export const listCategoryDefinitionsFn = createServerFn()
@@ -89,12 +122,14 @@ export const createExpenseCategoryFn = createServerFn()
     }),
   )
   .handler(async ({ data }) => {
-    const slug = toSlug(data.name);
+    const name = data.name.trim();
+    const slug = toSlug(name);
+    await assertNameFree(slug);
     const [category] = await db
       .insert(expenseCategories)
       .values({
         id: createId(),
-        name: data.name,
+        name,
         slug,
         icon: data.icon ?? null,
         sortOrder: data.sortOrder,
@@ -119,9 +154,14 @@ export const updateExpenseCategoryFn = createServerFn()
   )
   .handler(async ({ data }) => {
     const { id, ...updates } = data;
+    await assertNotSystemCategory(id);
+    const name = updates.name?.trim();
+    if (name) await assertNameFree(toSlug(name), id);
     const finalUpdates = {
       ...updates,
-      ...(updates.name ? { slug: toSlug(updates.name) } : {}),
+      ...(name ? { name, slug: toSlug(name) } : {}),
+      // Showing a category again also brings it back from the old Archive action.
+      ...(updates.isActive === true ? { isArchived: false } : {}),
     };
 
     const [category] = await db
@@ -137,6 +177,7 @@ export const deleteExpenseCategoryFn = createServerFn()
   .middleware([requireFinanceManageMiddleware])
   .inputValidator(z.object({ id: z.string() }))
   .handler(async ({ data }) => {
+    await assertNotSystemCategory(data.id);
     await db
       .update(expenseCategories)
       .set({ isArchived: true, isActive: false })
@@ -187,6 +228,42 @@ export const createCategoryFieldFn = createServerFn()
     }),
   )
   .handler(async ({ data }) => {
+    const existing = await db.query.categoryFields.findFirst({
+      where: and(
+        eq(categoryFields.categoryId, data.categoryId),
+        eq(categoryFields.key, data.key),
+      ),
+      columns: { id: true, isActive: true, fieldType: true },
+    });
+    if (existing?.isActive) {
+      throw new Error(`This category already asks for "${data.label}"`);
+    }
+    if (existing) {
+      // Removed earlier: bring it back so values already saved under it stay linked.
+      if (existing.fieldType !== data.fieldType) {
+        const [used] = await db
+          .select({ value: count() })
+          .from(expenseFieldValues)
+          .where(eq(expenseFieldValues.fieldId, existing.id));
+        if ((used?.value ?? 0) > 0) {
+          throw new Error(
+            `"${data.label}" was used before as a different type. Pick another name.`,
+          );
+        }
+      }
+      const [field] = await db
+        .update(categoryFields)
+        .set({
+          label: data.label,
+          fieldType: data.fieldType,
+          isRequired: data.isRequired,
+          isActive: true,
+        })
+        .where(eq(categoryFields.id, existing.id))
+        .returning();
+      return field;
+    }
+
     const [field] = await db
       .insert(categoryFields)
       .values({
@@ -316,6 +393,25 @@ export const createCategoryFieldOptionFn = createServerFn()
     }),
   )
   .handler(async ({ data }) => {
+    const existing = await db.query.categoryFieldOptions.findFirst({
+      where: and(
+        eq(categoryFieldOptions.fieldId, data.fieldId),
+        eq(categoryFieldOptions.value, data.value),
+      ),
+      columns: { id: true, isActive: true },
+    });
+    if (existing?.isActive) {
+      throw new Error(`"${data.label}" is already a choice`);
+    }
+    if (existing) {
+      const [option] = await db
+        .update(categoryFieldOptions)
+        .set({ label: data.label, isActive: true })
+        .where(eq(categoryFieldOptions.id, existing.id))
+        .returning();
+      return option;
+    }
+
     const [option] = await db
       .insert(categoryFieldOptions)
       .values({
