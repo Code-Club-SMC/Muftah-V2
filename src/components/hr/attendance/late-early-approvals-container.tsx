@@ -1,12 +1,11 @@
 import { useMemo, useState } from "react";
 import { format, parseISO } from "date-fns";
-import { Briefcase, Check, X } from "lucide-react";
+import { Briefcase, Check, PiggyBank, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Table,
@@ -16,37 +15,21 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { GenericEmpty } from "@/components/custom/empty";
 import { HREmptyIllustration } from "@/components/illustrations/HREmptyIllustration";
+import { useTimeExceptions, type TimeExceptionView } from "@/hooks/hr/use-time-exceptions";
+import { useApplyCompensatoryCoverBulk } from "@/hooks/hr/use-compensatory-bank";
 import {
-  useDecideTimeExceptions,
-  useTimeExceptions,
-  type TimeExceptionView,
-} from "@/hooks/hr/use-time-exceptions";
+  TimeExceptionBulkActions,
+  TimeExceptionDecisionDialog,
+} from "./time-exception-bulk-actions";
 import {
   formatExceptionMinutes,
   TIME_EXCEPTION_STATUS_LABELS,
   type TimeExceptionDecision,
 } from "@/lib/attendance/time-exceptions";
 
-type PendingDecision = { ids: string[]; status: TimeExceptionDecision };
-
-const DECISION_TITLES: Record<TimeExceptionDecision, string> = {
-  approved_official: "Approve as company work",
-  approved_excused: "Excuse",
-  rejected: "Reject",
-  pending: "Move back to pending",
-};
+type PendingDecision = { itemIds: string[]; attendanceIds: string[]; status: TimeExceptionDecision };
 
 const shortTime = (value: string | null) => (value ? value.slice(0, 5) : "—");
 
@@ -56,9 +39,8 @@ export function LateEarlyApprovalsContainer() {
   const [department, setDepartment] = useState("all");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [decision, setDecision] = useState<PendingDecision | null>(null);
-  const [note, setNote] = useState("");
   const { data, isLoading } = useTimeExceptions(view);
-  const decide = useDecideTimeExceptions();
+  const cover = useApplyCompensatoryCoverBulk();
 
   const departments = useMemo(
     () =>
@@ -87,22 +69,12 @@ export function LateEarlyApprovalsContainer() {
     });
   const allSelected = items.length > 0 && items.every((item) => selected.has(item.id));
 
-  const open = (ids: string[], status: TimeExceptionDecision) => {
-    setNote("");
-    setDecision({ ids, status });
-  };
-  const noteRequired = decision?.status === "approved_official";
-  const confirm = () => {
-    if (!decision) return;
-    decide.mutate(
-      { ...decision, note: note.trim() || undefined },
-      {
-        onSuccess: () => {
-          setDecision(null);
-          setSelected(new Set());
-        },
-      },
-    );
+  const open = (item: { id: string; attendanceId: string }, status: TimeExceptionDecision) =>
+    setDecision({ itemIds: [item.id], attendanceIds: [item.attendanceId], status });
+  const selectedItems = (data?.items ?? []).filter((item) => selected.has(item.id));
+  const selection = {
+    itemIds: selectedItems.map((item) => item.id),
+    attendanceIds: [...new Set(selectedItems.map((item) => item.attendanceId))],
   };
 
   return (
@@ -142,27 +114,12 @@ export function LateEarlyApprovalsContainer() {
           </NativeSelect>
         )}
         {selected.size > 0 && (
-          <div className="ml-auto flex gap-2">
-            <span className="self-center text-sm text-muted-foreground">
-              {selected.size} selected
-            </span>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => open([...selected], "approved_official")}
-            >
-              <Briefcase className="size-3.5" /> Company work
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => open([...selected], "approved_excused")}
-            >
-              <Check className="size-3.5" /> Excuse
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => open([...selected], "rejected")}>
-              <X className="size-3.5" /> Reject
-            </Button>
+          <div className="ml-auto">
+            <TimeExceptionBulkActions
+              selection={selection}
+              label={`${selected.size} selected`}
+              onDone={() => setSelected(new Set())}
+            />
           </div>
         )}
       </div>
@@ -211,6 +168,7 @@ export function LateEarlyApprovalsContainer() {
                   <div className="text-xs text-muted-foreground">
                     {item.employeeCode}
                     {item.department ? ` · ${item.department}` : ""}
+                    {` · Bank ${Number(item.bankBalance ?? 0)}h`}
                   </div>
                 </TableCell>
                 <TableCell>{format(parseISO(item.date), "dd MMM yyyy")}</TableCell>
@@ -249,11 +207,22 @@ export function LateEarlyApprovalsContainer() {
                 </TableCell>
                 <TableCell className="text-right">
                   <div className="flex justify-end gap-1">
+                    {item.status === "rejected" && (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        title="Use bank hours"
+                        disabled={cover.isPending}
+                        onClick={() => cover.mutate([item.attendanceId])}
+                      >
+                        <PiggyBank className="size-4" />
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="ghost"
                       title="Company work"
-                      onClick={() => open([item.id], "approved_official")}
+                      onClick={() => open(item, "approved_official")}
                     >
                       <Briefcase className="size-4" />
                     </Button>
@@ -261,7 +230,7 @@ export function LateEarlyApprovalsContainer() {
                       size="sm"
                       variant="ghost"
                       title="Excuse"
-                      onClick={() => open([item.id], "approved_excused")}
+                      onClick={() => open(item, "approved_excused")}
                     >
                       <Check className="size-4" />
                     </Button>
@@ -269,7 +238,7 @@ export function LateEarlyApprovalsContainer() {
                       size="sm"
                       variant="ghost"
                       title="Reject"
-                      onClick={() => open([item.id], "rejected")}
+                      onClick={() => open(item, "rejected")}
                     >
                       <X className="size-4" />
                     </Button>
@@ -287,32 +256,11 @@ export function LateEarlyApprovalsContainer() {
         </p>
       )}
 
-      <AlertDialog open={!!decision} onOpenChange={(isOpen) => !isOpen && setDecision(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{decision ? DECISION_TITLES[decision.status] : ""}</AlertDialogTitle>
-            <AlertDialogDescription>
-              {decision?.status === "rejected"
-                ? `${decision.ids.length} item(s) will be deducted from salary.`
-                : `${decision?.ids.length ?? 0} item(s) will not be deducted.`}
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <Textarea
-            placeholder={noteRequired ? "What was the company work? (required)" : "Note (optional)"}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-          />
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={decide.isPending || (noteRequired && !note.trim())}
-              onClick={confirm}
-            >
-              Confirm
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <TimeExceptionDecisionDialog
+        decision={decision}
+        onClose={() => setDecision(null)}
+        onDone={() => setSelected(new Set())}
+      />
     </div>
   );
 }

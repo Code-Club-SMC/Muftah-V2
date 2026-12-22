@@ -38,7 +38,7 @@ export const getEmployeeAttendanceLogFn = createServerFn()
         between(attendance.date, startDate, endDate),
       ),
       orderBy: asc(attendance.date),
-      with: { timeExceptions: { columns: { kind: true, minutes: true, status: true } } },
+      with: { timeExceptions: { columns: { id: true, kind: true, minutes: true, status: true } } },
     });
 
     const punches = await db.query.attendancePunches.findMany({
@@ -118,6 +118,7 @@ export const getEmployeeAttendanceLogFn = createServerFn()
               recordsToSync.map((r) => r.id),
             ),
             columns: {
+              id: true,
               attendanceId: true,
               kind: true,
               minutes: true,
@@ -127,11 +128,12 @@ export const getEmployeeAttendanceLogFn = createServerFn()
 
         const exceptionsByAttendanceId = new Map<
           string,
-          Array<{ kind: any; minutes: number; status: any }>
+          Array<{ id: string; kind: any; minutes: number; status: any }>
         >();
         for (const exc of updatedExceptions) {
           const list = exceptionsByAttendanceId.get(exc.attendanceId) ?? [];
           list.push({
+            id: exc.id,
             kind: exc.kind,
             minutes: exc.minutes,
             status: exc.status,

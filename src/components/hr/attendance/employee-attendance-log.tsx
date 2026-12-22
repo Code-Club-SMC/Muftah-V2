@@ -45,6 +45,8 @@ import { hasPermission } from "@/lib/rbac";
 import { useApplyCompensatoryCover } from "@/hooks/hr/use-compensatory-bank";
 import { maxCoverHours } from "@/lib/attendance/compensatory-bank";
 import { CompensatoryBankPanel } from "./compensatory-bank-panel";
+import { TimeExceptionBulkActions } from "./time-exception-bulk-actions";
+import { Checkbox } from "@/components/ui/checkbox";
 import { useConvertOvertimeToCompOff } from "@/hooks/hr/use-convert-overtime";
 import {
   COMP_OFF_NO_SHIFT_MESSAGE,
@@ -150,6 +152,8 @@ export const EmployeeAttendanceLog = ({
   const convert = useConvertOvertimeToCompOff();
   // Pending overtime days HR picked to convert together into comp-off hours.
   const [compOffIds, setCompOffIds] = useState<string[]>([]);
+  // Days HR picked to decide late/early items or cover from the bank together.
+  const [selectedDayIds, setSelectedDayIds] = useState<Set<string>>(new Set());
 
   const range = attendanceLogRange(month);
   const startDate = propStartDate || range.startDate;
@@ -283,8 +287,66 @@ export const EmployeeAttendanceLog = ({
   );
   const compOffMinimum = shortestShiftHours(employee.shifts);
 
+  // A day can be picked when it is a present, editable day with late/early items or short hours.
+  const isSelectable = (row: DayRow) => {
+    const record = row.record;
+    if (!canManage || !record || record.status !== "present" || row.locked) return false;
+    if (row.isRestDay) return false;
+    const items = (record.timeExceptions ?? []).filter((item: any) => item.status !== "grace");
+    return items.length > 0 || Number(record.dutyHours || "0") < row.standardDutyHours;
+  };
+  const selectableRows = visibleRows.filter(isSelectable);
+  const selectedRecords = tableRows
+    .filter((row) => row.record && selectedDayIds.has(row.record.id) && isSelectable(row))
+    .map((row) => row.record);
+  const selectedItemIds = selectedRecords.flatMap((record: any) =>
+    (record.timeExceptions ?? [])
+      .filter((item: any) => item.status !== "grace" && item.id)
+      .map((item: any) => item.id as string),
+  );
+  const allVisibleSelected =
+    selectableRows.length > 0 &&
+    selectableRows.every((row) => selectedDayIds.has(row.record.id));
+
   // ── Columns ────────────────────────────────────────────────────────────
   const columns: ColumnDef<DayRow>[] = [
+    ...(canManage
+      ? [
+          {
+            id: "select",
+            header: () => (
+              <Checkbox
+                aria-label="Select all days with late or early items"
+                checked={allVisibleSelected}
+                disabled={selectableRows.length === 0}
+                onCheckedChange={(checked) =>
+                  setSelectedDayIds(
+                    checked
+                      ? new Set(selectableRows.map((row) => row.record.id))
+                      : new Set(),
+                  )
+                }
+              />
+            ),
+            cell: ({ row }: { row: { original: DayRow } }) =>
+              isSelectable(row.original) ? (
+                <Checkbox
+                  aria-label={`Select ${row.original.dateStr}`}
+                  checked={selectedDayIds.has(row.original.record.id)}
+                  onCheckedChange={() =>
+                    setSelectedDayIds((current) => {
+                      const next = new Set(current);
+                      const id = row.original.record.id;
+                      if (next.has(id)) next.delete(id);
+                      else next.add(id);
+                      return next;
+                    })
+                  }
+                />
+              ) : null,
+          } satisfies ColumnDef<DayRow>,
+        ]
+      : []),
     {
       id: "date",
       header: "Date",
@@ -847,6 +909,23 @@ export const EmployeeAttendanceLog = ({
               Convert {compOffHours.toFixed(2)}h to Comp Off
             </Button>
           </div>
+        </div>
+      )}
+
+      {/* ── Late/early selection ─────────────────────────────────────────── */}
+      {selectedRecords.length > 0 && (
+        <div className="flex flex-col gap-3 rounded-lg border border-primary/30 bg-primary/5 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <TimeExceptionBulkActions
+            selection={{
+              itemIds: selectedItemIds,
+              attendanceIds: selectedRecords.map((record: any) => record.id),
+            }}
+            label={`${selectedRecords.length} ${selectedRecords.length === 1 ? "day" : "days"} selected · ${selectedItemIds.length} late/early ${selectedItemIds.length === 1 ? "item" : "items"}`}
+            onDone={() => setSelectedDayIds(new Set())}
+          />
+          <Button size="sm" variant="ghost" onClick={() => setSelectedDayIds(new Set())}>
+            Clear
+          </Button>
         </div>
       )}
 

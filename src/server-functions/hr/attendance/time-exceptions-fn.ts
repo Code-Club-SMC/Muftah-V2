@@ -61,6 +61,7 @@ export const getTimeExceptionsFn = createServerFn()
         firstName: employees.firstName,
         lastName: employees.lastName,
         department: employees.department,
+        bankBalance: employees.compensatoryHoursBalance,
         date: attendanceTimeExceptions.date,
         shiftIndex: attendanceTimeExceptions.shiftIndex,
         kind: attendanceTimeExceptions.kind,

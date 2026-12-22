@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, lte } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import {
@@ -8,6 +8,7 @@ import {
   compensatoryLedger,
   employees,
   attendanceTimeExceptions,
+  payrolls,
 } from "@/db/schemas/hr-schema";
 import { requireHrManageMiddleware, requireHrViewMiddleware } from "@/lib/middlewares";
 import {
@@ -27,6 +28,71 @@ const hoursSchema = z
   .max(999)
   .transform((value) => Math.round(value * 100) / 100);
 
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * Applies banked hours to one short present day. Pass "max" to cover as much of the
+ * unpaid short time as the bank allows. Call while holding the attendance/payroll lock.
+ * Returns the hours now covering the day, or throws when the day cannot be covered.
+ */
+async function coverAttendanceDay(
+  tx: Tx,
+  attendanceId: string,
+  hours: number | "max",
+  actorId: string,
+) {
+  const row = await tx.query.attendance.findFirst({
+    where: eq(attendance.id, attendanceId),
+  });
+  if (!row) throw new Error("Attendance record not found.");
+  await lockEmployeePunchWrites(tx, row.employeeId);
+  const employee = await tx.query.employees.findFirst({
+    where: eq(employees.id, row.employeeId),
+  });
+  if (!employee) throw new Error("Employee not found.");
+  if (employee.isSalesman || employee.isDriver || employee.isOrderBooker)
+    throw new Error("Banked hours can only cover standard punch attendance.");
+  if (row.status !== "present")
+    throw new Error("Banked hours can only cover a present day that is short.");
+
+  const currentCover = Number(row.compensatoryHoursUsed || "0");
+  const timeExceptions = await tx.query.attendanceTimeExceptions.findMany({
+    where: eq(attendanceTimeExceptions.attendanceId, row.id),
+    columns: { kind: true, minutes: true, status: true },
+  });
+  const limit = maxCoverHours({
+    timeExceptions,
+    standardHours: getOvertimeStandardDutyHours(row.date, employee),
+    dutyHours: Number(row.dutyHours || "0"),
+    balance: Number(employee.compensatoryHoursBalance || "0"),
+    currentCover,
+  });
+  const target = hours === "max" ? limit : hours;
+  if (target > limit + 0.001)
+    throw new Error(`Only ${limit}h can be applied to this day.`);
+  if (hours === "max" && target <= currentCover) return { row, hours: currentCover, changed: false };
+
+  await invalidateDeviceAttendanceChanges(tx, row.employeeId, [row.date]);
+  await adjustCompensatoryReservation(
+    tx,
+    row.employeeId,
+    row.compensatoryHoursUsed,
+    target.toFixed(2),
+    {
+      kind: "bank_cover",
+      attendanceId: row.id,
+      attendanceDate: row.date,
+      actorId,
+    },
+  );
+  const [updated] = await tx
+    .update(attendance)
+    .set({ compensatoryHoursUsed: target.toFixed(2), updatedAt: new Date() })
+    .where(eq(attendance.id, row.id))
+    .returning();
+  return { row: updated, hours: target, changed: true };
+}
+
 /**
  * Spend banked hours on a short present day (undertime, or rejected late/early minutes).
  * Payroll adds the covered hours to the day's worked hours. Passing 0 removes the cover.
@@ -37,54 +103,65 @@ export const applyCompensatoryCoverFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) =>
     db.transaction(async (tx) => {
       await lockAttendancePayrollWrites(tx);
-      const row = await tx.query.attendance.findFirst({
-        where: eq(attendance.id, data.attendanceId),
-      });
-      if (!row) throw new Error("Attendance record not found.");
-      await lockEmployeePunchWrites(tx, row.employeeId);
-      const employee = await tx.query.employees.findFirst({
-        where: eq(employees.id, row.employeeId),
-      });
-      if (!employee) throw new Error("Employee not found.");
-      if (employee.isSalesman || employee.isDriver || employee.isOrderBooker)
-        throw new Error("Banked hours can only cover standard punch attendance.");
-      if (row.status !== "present")
-        throw new Error("Banked hours can only cover a present day that is short.");
+      const result = await coverAttendanceDay(tx, data.attendanceId, data.hours, context.session.user.id);
+      return result.row;
+    }),
+  );
 
-      const currentCover = Number(row.compensatoryHoursUsed || "0");
-      const timeExceptions = await tx.query.attendanceTimeExceptions.findMany({
-        where: eq(attendanceTimeExceptions.attendanceId, row.id),
-        columns: { kind: true, minutes: true, status: true },
+/**
+ * Covers many short days from the bank at once, oldest day first, each as far as the
+ * employee's remaining balance allows. Days that cannot be covered are skipped, not failed:
+ * not present, a missing punch, locked payroll, nothing unpaid, or an empty bank.
+ */
+export const applyCompensatoryCoverBulkFn = createServerFn({ method: "POST" })
+  .middleware([requireHrManageMiddleware])
+  .inputValidator(z.object({ attendanceIds: z.array(z.string().min(1)).min(1).max(500) }))
+  .handler(async ({ data, context }) =>
+    db.transaction(async (tx) => {
+      await lockAttendancePayrollWrites(tx);
+      const rows = await tx.query.attendance.findMany({
+        where: inArray(attendance.id, [...new Set(data.attendanceIds)]),
+        columns: { id: true, employeeId: true, date: true, checkIn: true, checkOut: true },
       });
-      const limit = maxCoverHours({
-        timeExceptions,
-        standardHours: getOvertimeStandardDutyHours(row.date, employee),
-        dutyHours: Number(row.dutyHours || "0"),
-        balance: Number(employee.compensatoryHoursBalance || "0"),
-        currentCover,
-      });
-      if (data.hours > limit + 0.001)
-        throw new Error(`Only ${limit}h can be applied to this day.`);
+      // Sorted so two concurrent bulk covers take employee locks in the same order.
+      for (const employeeId of [...new Set(rows.map((row) => row.employeeId))].sort())
+        await lockEmployeePunchWrites(tx, employeeId);
+      const dates = rows.map((row) => row.date).sort();
+      const locked = dates.length
+        ? await tx.query.payrolls.findMany({
+            where: and(
+              lte(payrolls.startDate, dates.at(-1)!),
+              gte(payrolls.endDate, dates[0]),
+              inArray(payrolls.status, ["approved", "paid"]),
+            ),
+            columns: { startDate: true, endDate: true },
+          })
+        : [];
 
-      await invalidateDeviceAttendanceChanges(tx, row.employeeId, [row.date]);
-      await adjustCompensatoryReservation(
-        tx,
-        row.employeeId,
-        row.compensatoryHoursUsed,
-        data.hours.toFixed(2),
-        {
-          kind: "bank_cover",
-          attendanceId: row.id,
-          attendanceDate: row.date,
-          actorId: context.session.user.id,
-        },
-      );
-      const [updated] = await tx
-        .update(attendance)
-        .set({ compensatoryHoursUsed: data.hours.toFixed(2), updatedAt: new Date() })
-        .where(eq(attendance.id, row.id))
-        .returning();
-      return updated;
+      let covered = 0;
+      let hours = 0;
+      for (const row of [...rows].sort((a, b) => a.date.localeCompare(b.date))) {
+        // Open or broken punch days are not really short yet.
+        if (!row.checkIn || !row.checkOut) continue;
+        if (locked.some((p) => p.startDate <= row.date && p.endDate >= row.date)) continue;
+        try {
+          const before = await tx.query.attendance.findFirst({
+            where: eq(attendance.id, row.id),
+            columns: { compensatoryHoursUsed: true },
+          });
+          const result = await coverAttendanceDay(tx, row.id, "max", context.session.user.id);
+          if (!result.changed) continue;
+          covered += 1;
+          hours += result.hours - Number(before?.compensatoryHoursUsed || "0");
+        } catch {
+          // A day that cannot be covered is skipped; the rest still go ahead.
+        }
+      }
+      return {
+        covered,
+        hours: Math.round(hours * 100) / 100,
+        skipped: new Set(data.attendanceIds).size - covered,
+      };
     }),
   );
 

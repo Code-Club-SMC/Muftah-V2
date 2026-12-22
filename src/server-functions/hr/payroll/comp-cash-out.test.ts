@@ -48,8 +48,15 @@ describe("comp-off bank server rules", () => {
   it("only covers short present days for standard punch employees, within the limit", () => {
     expect(BANK).toContain('row.status !== "present"');
     expect(BANK).toContain("employee.isSalesman || employee.isDriver || employee.isOrderBooker");
-    expect(BANK).toContain("data.hours > limit + 0.001");
+    expect(BANK).toContain("target > limit + 0.001");
     expect(BANK).toContain("invalidateDeviceAttendanceChanges(tx, row.employeeId, [row.date])");
+  });
+
+  it("bulk cover goes oldest day first and skips days it cannot cover", () => {
+    expect(BANK).toContain('coverAttendanceDay(tx, row.id, "max", context.session.user.id)');
+    expect(BANK).toContain("[...rows].sort((a, b) => a.date.localeCompare(b.date))");
+    expect(BANK).toContain("if (!row.checkIn || !row.checkOut) continue;");
+    expect(BANK).toContain('inArray(payrolls.status, ["approved", "paid"])');
   });
 
   it("recomputation keeps cover capped to the new shortfall and refunds the rest", () => {

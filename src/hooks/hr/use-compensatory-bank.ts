@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   applyCompensatoryCoverFn,
+  applyCompensatoryCoverBulkFn,
   cancelCompensatoryCashOutFn,
   createCompensatoryCashOutFn,
   listCompensatoryCashOutsFn,
@@ -54,6 +55,28 @@ export const useApplyCompensatoryCover = () => {
       );
     },
     onError: (err) => toast.error(err.message || "Failed to update bank cover"),
+  });
+};
+
+export const useApplyCompensatoryCoverBulk = () => {
+  const invalidate = useInvalidateBank();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (attendanceIds: string[]) =>
+      applyCompensatoryCoverBulkFn({ data: { attendanceIds } }),
+    onSuccess: ({ covered, hours, skipped }) => {
+      invalidate();
+      queryClient.invalidateQueries({ queryKey: ["time-exceptions"] });
+      if (covered === 0) {
+        toast.info("Nothing to cover: no unpaid short time, or no hours left in the bank");
+        return;
+      }
+      toast.success(
+        `${hours}h covered from the bank on ${covered} day${covered !== 1 ? "s" : ""}` +
+          (skipped > 0 ? ` · ${skipped} skipped` : ""),
+      );
+    },
+    onError: (err) => toast.error(err.message || "Failed to cover from the bank"),
   });
 };
 
