@@ -1,16 +1,54 @@
 import { createServerFn } from "@tanstack/react-start";
 import { db } from "@/db";
-import { mixingRuns, formulas } from "@/db/schemas/production-schema";
+import {
+  batchLeftoverMoves,
+  batchPackingReceipts,
+  formulas,
+  mixingRuns,
+  packagingAllocations,
+} from "@/db/schemas/production-schema";
 import { user } from "@/db/schemas/auth-schema";
 import { requireProductionWorkReadMiddleware } from "@/lib/middlewares";
 import { hasPermission } from "@/lib/rbac";
 import { desc, eq, ilike, and, sql, inArray, gte, lt } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 import { z } from "zod";
 import {
   productionDateFields,
   productionDateBounds,
   validateProductionDateRange,
 } from "@/lib/production/list-filters";
+
+export const workstationStages = [
+  "scheduled",
+  "mixing",
+  "to_pack",
+  "done",
+  "closed",
+] as const;
+export type WorkstationStage = (typeof workstationStages)[number];
+
+// Bulk still waiting to be packed, worked out the same way as the packing screen:
+// produced plus leftover received, minus packing jobs, packing loss and leftover moved out.
+const remainingBulkSql = sql<string>`(
+  coalesce(${mixingRuns.actualBulkProduced}, 0)
+  + coalesce((select sum(${batchLeftoverMoves.quantity}) from ${batchLeftoverMoves}
+      where ${batchLeftoverMoves.toMixingRunId} = ${mixingRuns.id} and ${batchLeftoverMoves.undoneAt} is null), 0)
+  - coalesce((select sum(${packagingAllocations.allocatedBulkQuantity}) from ${packagingAllocations}
+      where ${packagingAllocations.mixingRunId} = ${mixingRuns.id} and ${packagingAllocations.status} <> 'cancelled'), 0)
+  - coalesce((select sum(${batchPackingReceipts.lossBulk}) from ${batchPackingReceipts}
+      where ${batchPackingReceipts.mixingRunId} = ${mixingRuns.id}), 0)
+  - coalesce((select sum(${batchLeftoverMoves.quantity}) from ${batchLeftoverMoves}
+      where ${batchLeftoverMoves.fromMixingRunId} = ${mixingRuns.id} and ${batchLeftoverMoves.undoneAt} is null), 0)
+)`;
+
+const stageCondition: Record<WorkstationStage, SQL> = {
+  scheduled: sql`${mixingRuns.status} = 'scheduled'`,
+  mixing: sql`${mixingRuns.status} = 'in_progress'`,
+  to_pack: sql`(${mixingRuns.status} = 'completed' and ${remainingBulkSql} > 0)`,
+  done: sql`(${mixingRuns.status} = 'completed' and ${remainingBulkSql} <= 0)`,
+  closed: sql`${mixingRuns.status} in ('failed', 'cancelled')`,
+};
 
 const getMixingRunsSchema = z
   .object({
@@ -33,6 +71,8 @@ const getMixingRunsSchema = z
       )
       .min(1)
       .optional(),
+    // Production Workstation tab; also returns how many batches each tab holds.
+    stage: z.enum(workstationStages).optional(),
   })
   .superRefine(validateProductionDateRange);
 
@@ -71,6 +111,10 @@ export const getMixingRunsFn = createServerFn()
       conditions.push(eq(mixingRuns.operatorId, context.session.user.id));
     }
 
+    // Tab counts ignore the chosen tab but keep search, dates and assignment.
+    const baseConditions = [...conditions];
+    if (data.stage) conditions.push(stageCondition[data.stage]);
+
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
     const [countResult] = await db
@@ -91,6 +135,7 @@ export const getMixingRunsFn = createServerFn()
     const results = await db
       .select({
         mixingRun: mixingRuns,
+        remainingBulk: remainingBulkSql,
         formula: formulas,
         operator: {
           id: user.id,
@@ -105,9 +150,28 @@ export const getMixingRunsFn = createServerFn()
       .limit(data.limit)
       .offset(offset);
 
+    let stageCounts: Record<WorkstationStage, number> | undefined;
+    if (data.stage) {
+      const [counts] = await db
+        .select({
+          scheduled: sql<number>`count(*) filter (where ${stageCondition.scheduled})`,
+          mixing: sql<number>`count(*) filter (where ${stageCondition.mixing})`,
+          to_pack: sql<number>`count(*) filter (where ${stageCondition.to_pack})`,
+          done: sql<number>`count(*) filter (where ${stageCondition.done})`,
+          closed: sql<number>`count(*) filter (where ${stageCondition.closed})`,
+        })
+        .from(mixingRuns)
+        .where(baseConditions.length > 0 ? and(...baseConditions) : undefined);
+      stageCounts = Object.fromEntries(
+        workstationStages.map((stage) => [stage, Number(counts?.[stage] ?? 0)]),
+      ) as Record<WorkstationStage, number>;
+    }
+
     return {
+      stageCounts,
       runs: results.map((r) => ({
         ...r.mixingRun,
+        remainingBulk: Number(r.remainingBulk ?? 0),
         formulaName: r.formula?.name,
         operatorName: r.operator?.name,
       })),

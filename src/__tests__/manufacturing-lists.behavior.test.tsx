@@ -306,10 +306,7 @@ describe("manufacturing lists", () => {
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     await screen.findByText("#A0011");
     expect(mocks.mixing).toHaveBeenLastCalledWith({
-      data: expect.objectContaining({
-        page: 2,
-        statuses: ["in_progress", "scheduled", "completed"],
-      }),
+      data: expect.objectContaining({ page: 2, stage: "mixing" }),
     });
     fireEvent.change(screen.getByLabelText("Search assigned mixing batches"), {
       target: { value: "A0011" },
@@ -320,6 +317,34 @@ describe("manufacturing lists", () => {
       }),
     );
     await screen.findByText("#A0011");
+  });
+
+  it("shows a tab per stage with its count and loads the picked tab from page 1", async () => {
+    const onStageChange = vi.fn();
+    mocks.mixing.mockImplementation(async ({ data }) => ({
+      stageCounts: { scheduled: 3, mixing: 1, to_pack: 9, done: 3, closed: 2 },
+      runs:
+        data.stage === "to_pack"
+          ? [{ id: "r13", batchId: "A0013", status: "completed", formulaName: "Dish Wash", actualBulkProduced: "100", targetBulkQuantity: "100", bulkUnit: "kg", remainingBulk: 22.78 }]
+          : [],
+      pagination: { page: data.page, limit: 10, total: data.stage === "to_pack" ? 1 : 0, totalPages: 1 },
+      kpis: { total: 0, active: 0, completed: 0, completionPercentage: 0, averageYieldPercentage: null },
+    }));
+    mount(<MixingOperatorInterface stage="mixing" onStageChange={onStageChange} />);
+    const mixingTab = await screen.findByRole("tab", { name: /Mixing/ });
+    expect(mixingTab.textContent).toContain("1");
+    expect(screen.getByRole("tab", { name: /To pack/ }).textContent).toContain("9");
+    expect(screen.getByRole("tab", { name: /Failed \/ Cancelled/ }).textContent).toContain("2");
+    expect(screen.getByText("No batch is being mixed right now.")).toBeTruthy();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /To pack/ }), { button: 0 });
+    expect(onStageChange).toHaveBeenCalledWith("to_pack");
+    cleanup();
+    mount(<MixingOperatorInterface stage="to_pack" />);
+    await screen.findByText("22.78 kg left to pack");
+    expect(screen.getByText("Open packing")).toBeTruthy();
+    expect(mocks.mixing).toHaveBeenLastCalledWith({
+      data: { stage: "to_pack", page: 1, limit: 10, search: "" },
+    });
   });
 
   it.each([

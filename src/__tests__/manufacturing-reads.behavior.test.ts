@@ -153,6 +153,26 @@ describe("paginated manufacturing read handlers", () => {
       }
     },
   );
+  it.each([
+    ["scheduled", "\"mixing_runs\".\"status\" = 'scheduled'"],
+    ["mixing", "\"mixing_runs\".\"status\" = 'in_progress'"],
+    ["to_pack", "> 0"],
+    ["done", "<= 0"],
+    ["closed", "in ('failed', 'cancelled')"],
+  ])("filters the %s workstation tab and counts every tab without it", async (stage, clause) => {
+    const result = await invoke(getMixingRunsFn, { stage, search: "A00" });
+    const [count, rows, tabs] = mocks.queries.map((query) => sql(query).sql);
+    expect(count).toContain(clause);
+    expect(rows).toContain(clause);
+    expect(tabs).not.toContain(clause);
+    expect(tabs).toContain('"mixing_runs"."operator_id"');
+    expect(Object.keys(mocks.queries[2].fields)).toEqual(["scheduled", "mixing", "to_pack", "done", "closed"]);
+    const toPack = new PgDialect().sqlToQuery(mocks.queries[2].fields.to_pack).sql;
+    for (const part of ["batch_leftover_moves", "packaging_allocations", "batch_packing_receipts", "<> 'cancelled'", "undone_at\" is null"])
+      expect(toPack).toContain(part);
+    expect(result.stageCounts).toBeDefined();
+  });
+
   it("passes formula search and second-page offsets to the relational read", async () => {
     const result = await invoke(getFormulasFn, {
       search: "Formula 11",

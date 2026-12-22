@@ -1,21 +1,26 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Suspense } from "react";
 import { GenericLoader } from "@/components/custom/generic-loader";
-import { getMixingRunsFn } from "@/server-functions/manufacturing/mixing/get-mixing-runs-fn";
+import { z } from "zod";
+import {
+  getMixingRunsFn,
+  workstationStages,
+} from "@/server-functions/manufacturing/mixing/get-mixing-runs-fn";
 import { MixingOperatorInterface } from "@/components/operator/mixing-operator-interface";
 
+const searchSchema = z.object({
+  tab: z.enum(workstationStages).optional().catch(undefined),
+});
+
 export const Route = createFileRoute("/_protected/operator/")({
-  loader: async ({ context }) => {
+  validateSearch: (search) => searchSchema.parse(search),
+  loaderDeps: ({ search }) => ({ tab: search.tab ?? "mixing" }),
+  loader: async ({ context, deps }) => {
     void context.queryClient.prefetchQuery({
-      queryKey: ["operator-mixing-runs", "list", { page: 1, search: "", stage: "all" }],
+      queryKey: ["operator-mixing-runs", "list", { page: 1, search: "", stage: deps.tab }],
       queryFn: () =>
         getMixingRunsFn({
-          data: {
-            statuses: ["in_progress", "scheduled", "completed"],
-            page: 1,
-            limit: 10,
-            search: "",
-          },
+          data: { stage: deps.tab, page: 1, limit: 10, search: "" },
         }),
     });
   },
@@ -23,6 +28,8 @@ export const Route = createFileRoute("/_protected/operator/")({
 });
 
 function RouteComponent() {
+  const tab = Route.useSearch().tab ?? "mixing";
+  const navigate = Route.useNavigate();
   return (
     <main className="flex-1 overflow-y-auto min-h-screen">
       <div className="space-y-6">
@@ -37,7 +44,12 @@ function RouteComponent() {
 
         <div className="px-4 sm:px-6">
           <Suspense fallback={<GenericLoader title="Loading..." />}>
-            <MixingOperatorInterface />
+            <MixingOperatorInterface
+              stage={tab}
+              onStageChange={(next) =>
+                navigate({ search: { tab: next }, replace: true })
+              }
+            />
           </Suspense>
         </div>
       </div>

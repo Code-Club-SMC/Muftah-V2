@@ -13,32 +13,57 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { getMixingRunsFn } from "@/server-functions/manufacturing/mixing/get-mixing-runs-fn";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  getMixingRunsFn,
+  type WorkstationStage,
+} from "@/server-functions/manufacturing/mixing/get-mixing-runs-fn";
 import { GenericEmpty } from "@/components/custom/empty";
 import { FailedBatchesToSettleBanner } from "@/components/mixing/failed-batches-to-settle-banner";
 
-export const MixingOperatorInterface = () => {
+const tabs: { value: WorkstationStage; label: string; empty: string }[] = [
+  { value: "scheduled", label: "Scheduled", empty: "No batches waiting to start." },
+  { value: "mixing", label: "Mixing", empty: "No batch is being mixed right now." },
+  { value: "to_pack", label: "To pack", empty: "Nothing left to pack." },
+  { value: "done", label: "Done", empty: "No fully packed batches yet." },
+  { value: "closed", label: "Failed / Cancelled", empty: "No failed or cancelled batches." },
+];
+
+const statusLabel: Record<string, string> = {
+  scheduled: "Scheduled",
+  in_progress: "Mixing",
+  completed: "Mixing complete",
+  failed: "Failed",
+  cancelled: "Cancelled",
+};
+
+const formatKg = (value: number) =>
+  value.toLocaleString(undefined, { maximumFractionDigits: 3 });
+
+type Props = {
+  stage?: WorkstationStage;
+  onStageChange?: (stage: WorkstationStage) => void;
+};
+
+export const MixingOperatorInterface = ({
+  stage: controlledStage,
+  onStageChange,
+}: Props) => {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
-  const [stage, setStage] = useState("all");
+  const [localStage, setLocalStage] = useState<WorkstationStage>("mixing");
+  const stage = controlledStage ?? localStage;
   const { data } = useSuspenseQuery({
     queryKey: ["operator-mixing-runs", "list", { page, search, stage }],
     queryFn: () =>
-      getMixingRunsFn({
-        data: {
-          statuses:
-            stage === "packing"
-              ? ["completed"]
-              : stage === "mixing"
-                ? ["in_progress", "scheduled"]
-                : ["in_progress", "scheduled", "completed"],
-          page,
-          limit: 10,
-          search,
-        },
-      }),
+      getMixingRunsFn({ data: { stage, page, limit: 10, search } }),
   });
+  const changeStage = (next: WorkstationStage) => {
+    setLocalStage(next);
+    onStageChange?.(next);
+    setPage(1);
+  };
+  const activeTab = tabs.find((tab) => tab.value === stage)!;
   return (
     <div className="flex flex-col gap-6">
       <FailedBatchesToSettleBanner linkTo="operator" />
@@ -58,26 +83,29 @@ export const MixingOperatorInterface = () => {
           />
         </Field>
       </FieldGroup>
-      <ToggleGroup
-        type="single"
-        variant="outline"
+      <Tabs
         value={stage}
-        aria-label="Batch stage"
-        onValueChange={(value) => {
-          if (value) {
-            setStage(value);
-            setPage(1);
-          }
-        }}
+        onValueChange={(value) => changeStage(value as WorkstationStage)}
       >
-        <ToggleGroupItem value="all">All batches</ToggleGroupItem>
-        <ToggleGroupItem value="mixing">Mixing</ToggleGroupItem>
-        <ToggleGroupItem value="packing">Packing</ToggleGroupItem>
-      </ToggleGroup>
+        <TabsList aria-label="Batch stage" className="h-auto flex-wrap">
+          {tabs.map((tab) => (
+            <TabsTrigger key={tab.value} value={tab.value} className="min-h-11 gap-2">
+              {tab.label}
+              <Badge variant="secondary" className="tabular-nums">
+                {data.stageCounts?.[tab.value] ?? 0}
+              </Badge>
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
       {data.pagination.total === 0 && (
         <GenericEmpty
-          title="No matching batches"
-          description="Try another batch ID or change the stage filter."
+          title={search ? "No matching batches" : activeTab.empty}
+          description={
+            search
+              ? "Try another batch ID or check the other tabs."
+              : "Batches show up here when they reach this stage."
+          }
         />
       )}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -86,19 +114,19 @@ export const MixingOperatorInterface = () => {
             <CardHeader>
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <Badge variant="outline">#{run.batchId}</Badge>
-                <Badge variant="secondary">
-                  {run.status === "completed"
-                    ? "Mixing complete"
-                    : run.status === "in_progress"
-                      ? "Mixing"
-                      : "Scheduled"}
+                <Badge variant={run.status === "failed" ? "destructive" : "secondary"}>
+                  {stage === "done" ? "Packed" : (statusLabel[run.status] ?? run.status)}
                 </Badge>
               </div>
               <CardTitle>{run.formulaName}</CardTitle>
               <CardDescription>
-                {run.status === "completed"
-                  ? "Record packing or view the saved split."
-                  : "Open this batch to record production."}
+                {stage === "to_pack"
+                  ? `${formatKg(run.remainingBulk)} ${run.bulkUnit} left to pack`
+                  : stage === "done"
+                    ? "All bulk packed. Open to see the saved split."
+                    : stage === "closed"
+                      ? "This batch was stopped. Open to see its record."
+                      : "Open this batch to record production."}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -122,11 +150,15 @@ export const MixingOperatorInterface = () => {
             <CardFooter>
               <Button
                 asChild
-                variant={run.status === "completed" ? "default" : "outline"}
+                variant={stage === "to_pack" ? "default" : "outline"}
                 className="min-h-12 w-full"
               >
                 <Link to="/operator/mixing/$runId" params={{ runId: run.id }}>
-                  {run.status === "completed" ? "Open packing" : "Open batch"}
+                  {stage === "to_pack"
+                    ? "Open packing"
+                    : stage === "done" || stage === "closed"
+                      ? "View batch"
+                      : "Open batch"}
                 </Link>
               </Button>
             </CardFooter>

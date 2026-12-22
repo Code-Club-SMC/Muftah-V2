@@ -82,7 +82,7 @@ export const MixingConsole = ({ runId }: { runId: string }) => {
 
   if (run.status === "completed") return (
     <main className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-4 sm:p-6 lg:p-8">
-      <Button asChild variant="outline" className="w-fit"><Link to="/operator">Back to batches</Link></Button>
+      <Button asChild variant="outline" className="w-fit"><Link to="/operator" search={{ tab: "to_pack" }}>Back to batches</Link></Button>
       <BatchPackingForm mixingRunId={runId} />
     </main>
   );
@@ -110,7 +110,17 @@ export const MixingConsole = ({ runId }: { runId: string }) => {
       <div className="max-w-4xl mx-auto space-y-6">
         <div className="flex items-center gap-4 mb-8">
           <Button variant="outline" size="icon" asChild>
-            <Link to="/operator">
+            <Link
+              to="/operator"
+              search={{
+                tab:
+                  run.status === "scheduled"
+                    ? "scheduled"
+                    : run.status === "in_progress"
+                      ? "mixing"
+                      : "closed",
+              }}
+            >
               <ArrowLeftIcon className="h-4 w-4" />
             </Link>
           </Button>
