@@ -370,7 +370,23 @@ export const updateCustomerFn = createServerFn()
     const sanitizedUpdates: Record<string, unknown> = {};
 
     if (updates.name !== undefined) {
-      sanitizedUpdates.name = normalizeRequiredText(updates.name);
+      const name = normalizeRequiredText(updates.name);
+      if (!name) throw new Error("Name cannot be empty.");
+      // Orders and invoices look customers up by name, so two of one type must not share it.
+      const current = await db.query.customers.findFirst({
+        where: eq(customers.id, id),
+        columns: { customerType: true },
+      });
+      const clash = current && await db.query.customers.findFirst({
+        where: and(
+          sql`lower(${customers.name}) = lower(${name})`,
+          eq(customers.customerType, updates.customerType ?? current.customerType),
+          sql`${customers.id} <> ${id}`,
+        ),
+        columns: { id: true },
+      });
+      if (clash) throw new Error(`Another ${updates.customerType ?? current?.customerType} is already named "${name}".`);
+      sanitizedUpdates.name = name;
     }
     if (updates.address !== undefined) {
       sanitizedUpdates.address = normalizeOptionalText(updates.address);

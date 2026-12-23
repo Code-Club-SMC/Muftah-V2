@@ -20,6 +20,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { updateCustomerFn } from "@/server-functions/sales/customers-fn";
 import { toast } from "sonner";
 import { CustomerCreditSection } from "@/components/sales/customer-credit-section";
+import { EditDistributorDetailsDialog } from "@/components/sales/edit-distributor-details-dialog";
 
 const PKR = (v: number) =>
   `PKR ${v.toLocaleString("en-PK", { minimumFractionDigits: 2 })}`;
@@ -115,6 +116,7 @@ function DistributorProfilePage() {
             {customer.mobileNumber && `| ${customer.mobileNumber}`}
           </p>
         </div>
+        <EditDistributorDetailsDialog customer={customer as any} />
         <Button
           size="sm"
           variant="outline"
