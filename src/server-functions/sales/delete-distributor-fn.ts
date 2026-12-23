@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { and, count, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db, systemActivityLog } from "@/db";
-import { customers, invoices } from "@/db/schemas/sales-schema";
+import { customers, distributorRateGroupMembers, distributorRateGroups, invoices } from "@/db/schemas/sales-schema";
 import {
   customerCreditLots,
   customerCreditMovements,
@@ -64,6 +64,12 @@ export const deleteDistributorFn = createServerFn({ method: "POST" })
         throw new Error(`${distributor.name} can't be deleted. ${blocked}.`);
       }
 
+      const groups = await tx
+        .select({ name: distributorRateGroups.name })
+        .from(distributorRateGroupMembers)
+        .innerJoin(distributorRateGroups, eq(distributorRateGroups.id, distributorRateGroupMembers.groupId))
+        .where(eq(distributorRateGroupMembers.customerId, distributor.id));
+
       // Saved rates carry no foreign key, so remove them by hand. Discount rules go with
       // the customer row. Pricing notes can only be left from invoices already deleted.
       await tx.delete(entityRecipeRates).where(and(
@@ -88,7 +94,7 @@ export const deleteDistributorFn = createServerFn({ method: "POST" })
           mobileNumber: distributor.mobileNumber,
           city: distributor.city,
           address: distributor.address,
-          rateGroupId: distributor.rateGroupId,
+          rateGroups: groups.map((group) => group.name),
         },
         ipAddress: getClientIp(),
         severity: "warning",

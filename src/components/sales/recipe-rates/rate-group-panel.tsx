@@ -18,29 +18,20 @@ import { RateGroupDialog } from "./rate-group-dialog";
 
 const nameList = new Intl.ListFormat("en", { type: "conjunction" });
 
-function groupNote(group: RateGroup, pickedCustomerId: string | null) {
-  const picked = group.members.find((member) => member.id === pickedCustomerId);
-  if (!picked) {
-    return group.members.length
-      ? `Members: ${nameList.format(group.members.map((member) => member.name))}. A change here applies to all of them.`
-      : "No distributors in this group yet.";
-  }
-  const others = group.members.filter((member) => member.id !== picked.id).map((member) => member.name);
-  return others.length
-    ? `Prices marked Group are shared with ${nameList.format(others)}; a change to one applies to all of them. Other prices are ${picked.name}'s own.`
-    : `${picked.name} is the only distributor in this group. Prices marked Group belong to the group; others are ${picked.name}'s own.`;
+function groupNote(group: RateGroup) {
+  return group.members.length
+    ? `Members: ${nameList.format(group.members.map((member) => member.name))}. A change here applies to all of them.`
+    : "No distributors in this group yet.";
 }
 
 export function RateGroupPanel({
   group,
-  pickedCustomerId,
   groups,
   distributors,
   canManage,
   onDeleted,
 }: {
   group: RateGroup;
-  pickedCustomerId: string | null;
   groups: RateGroup[];
   distributors: { id: string; name: string }[];
   canManage: boolean;
@@ -65,7 +56,7 @@ export function RateGroupPanel({
     <div className="flex items-center justify-between gap-3 rounded-xl border bg-muted/20 px-4 py-3">
       <div>
         <p className="text-sm font-semibold">{group.name}</p>
-        <p className="text-xs text-muted-foreground">{groupNote(group, pickedCustomerId)}</p>
+        <p className="text-xs text-muted-foreground">{groupNote(group)}</p>
       </div>
       {canManage && (
         <div className="flex shrink-0 gap-2">

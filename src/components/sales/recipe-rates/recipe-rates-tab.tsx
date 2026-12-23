@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { Check, ChevronDown, Package, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -22,10 +22,12 @@ import { hasPermission } from "@/lib/rbac";
 import { RateGroupDialog } from "./rate-group-dialog";
 import { RateGroupPanel } from "./rate-group-panel";
 import {
+  entityRecipeRateKeys,
   useDeleteEntityRecipeRate,
   useGetEntityRecipeRatesForEntity,
   useUpsertEntityRecipeRate,
 } from "@/hooks/sales/use-entity-recipe-rates";
+import { getEntityRecipeRatesForEntityFn } from "@/server-functions/sales/entity-recipe-rates-fn";
 import {
   GENERAL_RECIPE_RATE_ENTITY_ID,
   type EntityRecipeRateEntityType,
@@ -47,16 +49,17 @@ export function RecipeRatesTab() {
   const { data: viewer } = useViewerAccess();
   const canManage = !!viewer && hasPermission(viewer.permissions, "sales.config.manage");
 
-  // For distributors, `entityId` holds "group:<id>" or "customer:<id>". A distributor in a
-  // group opens the group's list, because their rates can't change alone.
+  // For distributors, `entityId` holds "group:<id>" or "customer:<id>". A distributor's own list
+  // shows each price that belongs to one of their groups, marked with that group's name.
   const isDistributor = entityType === "distributor";
   const { data: groups = [], isSuccess: groupsLoaded, error: groupsError } = useRateGroups(isDistributor);
   const pickedCustomerId = isDistributor && entityId.startsWith("customer:") ? entityId.slice(9) : null;
-  const activeGroup = !isDistributor
-    ? undefined
-    : pickedCustomerId
-      ? groups.find((group) => group.members.some((member) => member.id === pickedCustomerId))
-      : groups.find((group) => `group:${group.id}` === entityId);
+  const activeGroup = isDistributor && !pickedCustomerId
+    ? groups.find((group) => `group:${group.id}` === entityId)
+    : undefined;
+  const memberGroups = pickedCustomerId
+    ? groups.filter((group) => group.members.some((member) => member.id === pickedCustomerId))
+    : [];
   const rateEntityType: EntityRecipeRateEntityType = activeGroup ? "distributor_group" : entityType;
   const resolvedEntityId =
     entityType === "general"
@@ -90,26 +93,32 @@ export function RecipeRatesTab() {
     !!resolvedEntityId,
   );
 
-  // A grouped distributor also keeps their own prices for recipes the group has no price for.
-  const memberView = !!activeGroup && !!pickedCustomerId;
-  const { data: memberRates } = useGetEntityRecipeRatesForEntity("distributor", pickedCustomerId ?? "", memberView);
-  const defaultOwner: RateOwner = memberView
-    ? { entityType: "distributor", entityId: pickedCustomerId! }
-    : { entityType: rateEntityType, entityId: resolvedEntityId };
+  // The price lists of the picked distributor's groups. No two of them price the same recipe.
+  const groupRateQueries = useQueries({
+    queries: memberGroups.map((group) => ({
+      queryKey: entityRecipeRateKeys.forEntity("distributor_group", group.id),
+      queryFn: () => getEntityRecipeRatesForEntityFn({ data: { entityType: "distributor_group" as const, entityId: group.id } }),
+    })),
+  });
+  const groupRates = groupRateQueries.map((query, index) => ({ group: memberGroups[index], rates: (query.data ?? []) as any[] }));
+  const defaultOwner: RateOwner = { entityType: rateEntityType, entityId: resolvedEntityId };
 
-  // Build a map: recipeId → the rate and who owns it. Group prices are marked shared.
+  // Build a map: recipeId → the rate and who owns it. A group's price is marked with its name
+  // and saved on the group.
   const rateMap = useMemo(() => {
     const map = new Map<string, ConfiguredRate>();
     for (const r of (configuredRates ?? []) as any[]) {
-      map.set(r.recipeId, { id: r.id, pricePerCarton: Number(r.pricePerCarton), owner: { entityType: rateEntityType, entityId: resolvedEntityId }, shared: memberView });
+      map.set(r.recipeId, { id: r.id, pricePerCarton: Number(r.pricePerCarton), owner: { entityType: rateEntityType, entityId: resolvedEntityId }, groupName: null });
     }
-    if (memberView) {
-      for (const r of (memberRates ?? []) as any[]) {
-        if (!map.has(r.recipeId)) map.set(r.recipeId, { id: r.id, pricePerCarton: Number(r.pricePerCarton), owner: { entityType: "distributor", entityId: pickedCustomerId! }, shared: false });
+    for (const { group, rates } of groupRates) {
+      for (const r of rates) {
+        map.set(r.recipeId, { id: r.id, pricePerCarton: Number(r.pricePerCarton), owner: { entityType: "distributor_group", entityId: group.id }, groupName: group.name });
       }
     }
     return map;
-  }, [configuredRates, memberRates, memberView, rateEntityType, resolvedEntityId, pickedCustomerId]);
+    // groupRates is rebuilt each render; its data is what matters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [configuredRates, rateEntityType, resolvedEntityId, JSON.stringify(groupRates.map(({ group, rates }) => [group.id, rates]))]);
 
   // Group recipes by product and filter by search
   const groupedRecipes = useMemo(() => {
@@ -209,10 +218,10 @@ export function RecipeRatesTab() {
                     <SelectGroup>
                       <SelectLabel>Distributors</SelectLabel>
                       {distributorOptions.map((d) => {
-                        const group = groups.find((g) => g.members.some((member) => member.id === d.id));
+                        const inGroups = groups.filter((g) => g.members.some((member) => member.id === d.id));
                         return (
                           <SelectItem key={d.id} value={`customer:${d.id}`}>
-                            {d.name}{group ? ` · ${group.name}` : ""}
+                            {d.name}{inGroups.length ? ` · ${inGroups.map((g) => g.name).join(", ")}` : ""}
                           </SelectItem>
                         );
                       })}
@@ -241,10 +250,21 @@ export function RecipeRatesTab() {
         <p role="alert" className="text-sm text-destructive">Could not load rate groups. {groupsError.message}</p>
       )}
 
+      {memberGroups.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-muted/20 px-4 py-3 text-xs text-muted-foreground">
+          <span>In {memberGroups.length === 1 ? "group" : "groups"}:</span>
+          {memberGroups.map((group) => (
+            <Button key={group.id} size="sm" variant="outline" className="h-7" onClick={() => setEntityId(`group:${group.id}`)}>
+              {group.name}
+            </Button>
+          ))}
+          <span>A price marked with a group's name belongs to that group; a change there applies to everyone in it.</span>
+        </div>
+      )}
+
       {activeGroup && (
         <RateGroupPanel
           group={activeGroup}
-          pickedCustomerId={pickedCustomerId}
           groups={groups}
           distributors={distributorOptions}
           canManage={canManage && !!distributors}
@@ -302,7 +322,7 @@ export function RecipeRatesTab() {
 }
 
 type RateOwner = { entityType: EntityRecipeRateEntityType; entityId: string };
-type ConfiguredRate = { id: string; pricePerCarton: number; owner: RateOwner; shared: boolean };
+type ConfiguredRate = { id: string; pricePerCarton: number; owner: RateOwner; groupName: string | null };
 
 function RecipeProductGroup({
   productName,
@@ -421,7 +441,7 @@ function RecipeRateRow({
       <div className="flex-1 min-w-0">
         <span className="flex items-center gap-2">
           <span className="text-sm font-medium truncate">{recipe.name}</span>
-          {configured?.shared && <Badge variant="outline" className="text-[10px]">Group</Badge>}
+          {configured?.groupName && <Badge variant="outline" className="text-[10px]">{configured.groupName}</Badge>}
         </span>
         <div className="text-[11px] text-muted-foreground">
           {containersPerCarton > 0

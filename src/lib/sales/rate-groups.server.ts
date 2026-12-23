@@ -1,12 +1,13 @@
-import { and, asc, count, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { and, asc, count, eq, inArray, or, sql } from "drizzle-orm";
 import { recipes } from "@/db/schemas/inventory-schema";
 import { entityRecipeRates } from "@/db/schemas/sales-erp-schema";
-import { customers, distributorRateGroups } from "@/db/schemas/sales-schema";
+import { customers, distributorRateGroupMembers, distributorRateGroups } from "@/db/schemas/sales-schema";
 import type { Tx } from "@/lib/inventory/material-lots.server";
 import type { EntityRecipeRateEntityType } from "@/lib/sales/entity-recipe-rate-config";
 import {
   checkRateLines,
   type CreateRateGroupInput,
+  findGroupClash,
   groupRateChanges,
   type NamedRateChange,
   type RateChange,
@@ -20,7 +21,14 @@ import {
 
 type RateOwner = { entityType: EntityRecipeRateEntityType; entityId: string };
 
-// Lock order everywhere: the group first, then customers by id.
+// Lock order everywhere: the all-groups lock, the group, then customers by id.
+
+/**
+ * Every write to groups or group prices takes this one lock, so two saves can't each pass
+ * the clash check and together leave a distributor with two groups pricing one recipe.
+ */
+const lockAllGroups = (tx: Tx) =>
+  tx.execute(sql`select pg_advisory_xact_lock(hashtext('distributor_rate_groups'))`);
 
 async function lockGroup(tx: Tx, id: string) {
   const [group] = await tx
@@ -36,7 +44,12 @@ const lockMembers = (tx: Tx, groupId: string) =>
   tx
     .select({ id: customers.id })
     .from(customers)
-    .where(eq(customers.rateGroupId, groupId))
+    .where(inArray(
+      customers.id,
+      tx.select({ id: distributorRateGroupMembers.customerId })
+        .from(distributorRateGroupMembers)
+        .where(eq(distributorRateGroupMembers.groupId, groupId)),
+    ))
     .orderBy(asc(customers.id))
     .for("update");
 
@@ -46,7 +59,6 @@ const lockCustomers = (tx: Tx, ids: string[]) =>
       id: customers.id,
       name: customers.name,
       customerType: customers.customerType,
-      rateGroupId: customers.rateGroupId,
     })
     .from(customers)
     .where(inArray(customers.id, ids))
@@ -72,21 +84,22 @@ async function lockRateOwners(tx: Tx, owner: RateOwner, recipeId: string): Promi
     return [owner, ...members.map((m) => ({ entityType: "distributor" as const, entityId: m.id }))];
   }
   if (owner.entityType === "distributor") {
-    const [customer] = await lockCustomers(tx, [owner.entityId]);
-    if (customer?.rateGroupId) {
-      const [shared] = await tx
-        .select({ id: entityRecipeRates.id })
-        .from(entityRecipeRates)
-        .where(and(
-          eq(entityRecipeRates.entityType, "distributor_group"),
-          eq(entityRecipeRates.entityId, customer.rateGroupId),
-          eq(entityRecipeRates.recipeId, recipeId),
-        ));
-      if (shared) {
-        throw new Error(
-          `${customer.name}'s rate for this recipe is shared with the group ${await groupName(tx, customer.rateGroupId)}. Change the group's rate instead.`,
-        );
-      }
+    await lockCustomers(tx, [owner.entityId]);
+    const [shared] = await tx
+      .select({ name: distributorRateGroups.name, customerName: customers.name })
+      .from(distributorRateGroupMembers)
+      .innerJoin(distributorRateGroups, eq(distributorRateGroups.id, distributorRateGroupMembers.groupId))
+      .innerJoin(customers, eq(customers.id, distributorRateGroupMembers.customerId))
+      .innerJoin(entityRecipeRates, and(
+        eq(entityRecipeRates.entityType, "distributor_group"),
+        eq(entityRecipeRates.entityId, distributorRateGroupMembers.groupId),
+        eq(entityRecipeRates.recipeId, recipeId),
+      ))
+      .where(eq(distributorRateGroupMembers.customerId, owner.entityId));
+    if (shared) {
+      throw new Error(
+        `${shared.customerName}'s rate for this recipe is shared with the group ${shared.name}. Change the group's rate instead.`,
+      );
     }
   }
   return [owner];
@@ -113,13 +126,23 @@ export async function saveRateCore(
   updatedById: string | null,
 ) {
   const { entityType, entityId, recipeId } = input;
+  await lockAllGroups(tx);
   const owners = await lockRateOwners(tx, { entityType, entityId }, recipeId);
   const pricePerCarton = ratePrice(input.pricePerCarton);
+  if (entityType === "distributor_group") {
+    await assertNoClash(tx, {
+      groupId: entityId,
+      groupName: await groupName(tx, entityId),
+      rates: [{ recipeId, pricePerCarton }],
+      customerIds: owners.filter((owner) => owner.entityType === "distributor").map((owner) => owner.entityId),
+    });
+  }
   await upsertRates(tx, owners.map((owner) => ({ ...owner, recipeId, pricePerCarton })), updatedById);
   return { success: true };
 }
 
 export async function removeRateCore(tx: Tx, rateId: string) {
+  await lockAllGroups(tx);
   const [rate] = await tx.select().from(entityRecipeRates).where(eq(entityRecipeRates.id, rateId));
   if (!rate) return;
   const owners = await lockRateOwners(tx, {
@@ -144,9 +167,9 @@ export async function listRateGroupsCore(tx: Tx): Promise<RateGroup[]> {
     .from(distributorRateGroups)
     .orderBy(asc(distributorRateGroups.name));
   const members = await tx
-    .select({ id: customers.id, name: customers.name, groupId: customers.rateGroupId })
-    .from(customers)
-    .where(isNotNull(customers.rateGroupId))
+    .select({ id: customers.id, name: customers.name, groupId: distributorRateGroupMembers.groupId })
+    .from(distributorRateGroupMembers)
+    .innerJoin(customers, eq(customers.id, distributorRateGroupMembers.customerId))
     .orderBy(asc(customers.name));
   const counts = await tx
     .select({ groupId: entityRecipeRates.entityId, value: count() })
@@ -170,23 +193,63 @@ const ratesOf = (tx: Tx, entityType: EntityRecipeRateEntityType, entityIds: stri
     .from(entityRecipeRates)
     .where(and(eq(entityRecipeRates.entityType, entityType), inArray(entityRecipeRates.entityId, entityIds)));
 
-/** Refuses anyone who can't join. `groupId` is the group being joined, or null for a new one. */
-async function assertCanJoin(
-  tx: Tx,
-  found: Awaited<ReturnType<typeof lockCustomers>>,
-  ids: string[],
-  groupId: string | null,
-) {
+/** Refuses anyone who isn't a distributor. */
+function assertCanJoin(found: Awaited<ReturnType<typeof lockCustomers>>, ids: string[]) {
   const joiners = found.filter((customer) => ids.includes(customer.id));
   if (joiners.length !== new Set(ids).size || joiners.some((c) => c.customerType !== "distributor")) {
     throw new Error("Only distributors can join a rate group.");
   }
-  for (const customer of joiners) {
-    if (customer.rateGroupId && customer.rateGroupId !== groupId) {
-      throw new Error(`${customer.name} is already in the group ${await groupName(tx, customer.rateGroupId)}.`);
-    }
+}
+
+/**
+ * Refuses the save when `rates` (prices group `groupId` will have) overlap a recipe priced
+ * by another group one of `customerIds` is in. `groupId` is null for a new group.
+ */
+async function assertNoClash(
+  tx: Tx,
+  input: { groupId: string | null; groupName: string; rates: RateLine[]; customerIds: string[] },
+) {
+  if (!input.customerIds.length || !input.rates.length) return;
+  const memberships = await tx
+    .select({
+      customerId: distributorRateGroupMembers.customerId,
+      customerName: customers.name,
+      groupId: distributorRateGroups.id,
+      groupName: distributorRateGroups.name,
+    })
+    .from(distributorRateGroupMembers)
+    .innerJoin(distributorRateGroups, eq(distributorRateGroups.id, distributorRateGroupMembers.groupId))
+    .innerJoin(customers, eq(customers.id, distributorRateGroupMembers.customerId))
+    .where(inArray(distributorRateGroupMembers.customerId, input.customerIds));
+  const others = memberships.filter((m) => m.groupId !== input.groupId);
+  if (!others.length) return;
+  const otherRates = await ratesOf(tx, "distributor_group", [...new Set(others.map((m) => m.groupId))]);
+  const recipeIds = [...new Set([...input.rates, ...otherRates].map((line) => line.recipeId))];
+  const names = await tx.select({ id: recipes.id, name: recipes.name }).from(recipes).where(inArray(recipes.id, recipeIds));
+  const group = { id: input.groupId ?? "", name: input.groupName, rates: input.rates };
+  for (const customerId of input.customerIds) {
+    const mine = others.filter((m) => m.customerId === customerId);
+    if (!mine.length) continue;
+    const clash = findGroupClash({
+      customerName: mine[0].customerName,
+      group,
+      others: mine.map((m) => ({
+        id: m.groupId,
+        name: m.groupName,
+        rates: otherRates
+          .filter((line) => line.entityId === m.groupId)
+          .map((line) => ({ recipeId: line.recipeId, pricePerCarton: line.pricePerCarton })),
+      })),
+      recipeName: (id) => names.find((r) => r.id === id)?.name ?? "a recipe",
+    });
+    if (clash) throw new Error(clash);
   }
 }
+
+const addMembers = (tx: Tx, groupId: string, ids: string[]) =>
+  ids.length
+    ? tx.insert(distributorRateGroupMembers).values(ids.map((customerId) => ({ groupId, customerId }))).onConflictDoNothing()
+    : Promise.resolve();
 
 /**
  * Member price changes for a group's new price list. `stayingIds` were already members: a recipe
@@ -278,11 +341,17 @@ async function groupState(tx: Tx, groupId: string | undefined, removeIds: string
 
 /** Prices that would change for a new group (no `groupId`) or an existing one. */
 export async function previewRateGroupCore(tx: Tx, input: RateGroupPreviewInput): Promise<NamedRateChange[]> {
-  if (input.groupId) await lockGroup(tx, input.groupId);
+  const group = input.groupId ? await lockGroup(tx, input.groupId) : null;
   const target = cleanRates(input.rates);
   const { stayingIds, previous } = await groupState(tx, input.groupId, input.removeIds);
   const found = await lockCustomers(tx, [...new Set([...input.addIds, ...stayingIds])]);
-  await assertCanJoin(tx, found, input.addIds, input.groupId ?? null);
+  assertCanJoin(found, input.addIds);
+  await assertNoClash(tx, {
+    groupId: input.groupId ?? null,
+    groupName: input.name?.trim() || group?.name || "this group",
+    rates: target,
+    customerIds: [...new Set([...stayingIds, ...input.addIds])],
+  });
   const changes = await groupChanges(tx, { target, previous, stayingIds, addIds: input.addIds });
   if (!changes.length) return [];
   const names = await tx
@@ -303,9 +372,11 @@ export async function createRateGroupCore(
   input: CreateRateGroupInput,
   updatedById: string | null,
 ) {
+  await lockAllGroups(tx);
   const target = cleanRates(input.rates);
   const found = await lockCustomers(tx, input.memberIds);
-  await assertCanJoin(tx, found, input.memberIds, null);
+  assertCanJoin(found, input.memberIds);
+  await assertNoClash(tx, { groupId: null, groupName: input.name, rates: target, customerIds: input.memberIds });
   const changes = await groupChanges(tx, { target, previous: [], stayingIds: [], addIds: input.memberIds });
   assertSeen(changes, input.changes);
 
@@ -317,7 +388,7 @@ export async function createRateGroupCore(
   );
   await saveGroupRates(tx, group.id, [], target, updatedById);
   await applyChanges(tx, changes, updatedById);
-  await tx.update(customers).set({ rateGroupId: group.id }).where(inArray(customers.id, input.memberIds));
+  await addMembers(tx, group.id, input.memberIds);
   return group;
 }
 
@@ -326,11 +397,18 @@ export async function updateRateGroupCore(
   input: UpdateRateGroupInput,
   updatedById: string | null,
 ) {
+  await lockAllGroups(tx);
   await lockGroup(tx, input.id);
   const target = cleanRates(input.rates);
   const { stayingIds, previous } = await groupState(tx, input.id, input.removeIds);
   const found = await lockCustomers(tx, [...new Set([...input.addIds, ...input.removeIds, ...stayingIds])]);
-  await assertCanJoin(tx, found, input.addIds, input.id);
+  assertCanJoin(found, input.addIds);
+  await assertNoClash(tx, {
+    groupId: input.id,
+    groupName: input.name,
+    rates: target,
+    customerIds: [...new Set([...stayingIds, ...input.addIds])],
+  });
   const changes = await groupChanges(tx, { target, previous, stayingIds, addIds: input.addIds });
   assertSeen(changes, input.changes);
 
@@ -342,22 +420,25 @@ export async function updateRateGroupCore(
   );
   await saveGroupRates(tx, input.id, previous, target, updatedById);
   await applyChanges(tx, changes, updatedById);
-  await tx.update(customers).set({ rateGroupId: input.id }).where(inArray(customers.id, input.addIds));
+  await addMembers(tx, input.id, input.addIds);
   // Leaving keeps the distributor's own rows, so their prices stay as they are.
-  await tx
-    .update(customers)
-    .set({ rateGroupId: null })
-    .where(and(inArray(customers.id, input.removeIds), eq(customers.rateGroupId, input.id)));
+  if (input.removeIds.length) {
+    await tx.delete(distributorRateGroupMembers).where(and(
+      eq(distributorRateGroupMembers.groupId, input.id),
+      inArray(distributorRateGroupMembers.customerId, input.removeIds),
+    ));
+  }
   return { id: input.id };
 }
 
 export async function deleteRateGroupCore(tx: Tx, id: string) {
+  await lockAllGroups(tx);
   await lockGroup(tx, id);
   await lockMembers(tx, id);
   await tx
     .delete(entityRecipeRates)
     .where(and(eq(entityRecipeRates.entityType, "distributor_group"), eq(entityRecipeRates.entityId, id)));
-  // The foreign key clears the members' rate_group_id. Their own rate rows stay.
+  // The foreign key removes the member rows. Their own rate rows stay.
   await tx.delete(distributorRateGroups).where(eq(distributorRateGroups.id, id));
   return { success: true };
 }

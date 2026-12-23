@@ -1,13 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
 import { db } from "@/db";
-import { customers, invoices, invoiceItems } from "@/db/schemas/sales-schema";
+import { customers, distributorRateGroupMembers, invoices, invoiceItems } from "@/db/schemas/sales-schema";
 import { requireSalesViewMiddleware, requireSalesManageMiddleware } from "@/lib/middlewares";
 import { z } from "zod";
 import { count, like, or, SQL, sql, eq, gt, lt, and, sum as drizzleSum, desc as drizzleDesc, asc as drizzleAsc, gte, lte, isNotNull } from "drizzle-orm";
 import { parseISO, isValid } from "date-fns";
 import { createId } from "@paralleldrive/cuid2";
 import { logActivityQuiet } from "@/lib/activity-logger.server";
-import { customerTypeUpdate } from "@/lib/sales/rate-groups";
+import { leavesRateGroups } from "@/lib/sales/rate-groups";
 
 // ── Shared sort config ─────────────────────────────────────────────────────
 const customerSortFields = {
@@ -407,7 +407,7 @@ export const updateCustomerFn = createServerFn()
       sanitizedUpdates.bankAccount = normalizeOptionalText(updates.bankAccount);
     }
     if (updates.customerType !== undefined) {
-      Object.assign(sanitizedUpdates, customerTypeUpdate(updates.customerType));
+      sanitizedUpdates.customerType = updates.customerType;
     }
     if (updates.defaultMargin !== undefined) {
       sanitizedUpdates.defaultMargin = normalizeDecimalString(updates.defaultMargin, "0");
@@ -427,6 +427,9 @@ export const updateCustomerFn = createServerFn()
 
     if (!updated) {
       throw new Error("Customer not found");
+    }
+    if (updates.customerType !== undefined && leavesRateGroups(updates.customerType)) {
+      await db.delete(distributorRateGroupMembers).where(eq(distributorRateGroupMembers.customerId, id));
     }
 
     return updated;

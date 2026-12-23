@@ -11,6 +11,7 @@ import {
   serial,
   boolean,
   index,
+  primaryKey,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { recipes, warehouses } from "./inventory-schema";
@@ -119,19 +120,33 @@ export const customers = pgTable(
     defaultMargin: decimal("default_margin", { precision: 5, scale: 2 }).default("0"), // distributor default margin %
     creditLimit: decimal("credit_limit", { precision: 12, scale: 2 }).default("0"),
     creditHold: boolean("credit_hold").default(false),
-    rateGroupId: text("rate_group_id").references(
-      () => distributorRateGroups.id,
-      { onDelete: "set null" },
-    ),
     ...timestamps,
   },
   (table) => ({
-    rateGroupIdx: index("customers_rate_group_id_idx").on(table.rateGroupId),
     creditBalanceNonNegativeCheck: check(
       "customers_credit_balance_nonnegative_check",
       sql`${table.creditBalance} >= 0`,
     ),
   }),
+);
+
+// --- RATE GROUP MEMBERS ---
+// A distributor can be in several groups, as long as no two of them price the same recipe.
+export const distributorRateGroupMembers = pgTable(
+  "distributor_rate_group_members",
+  {
+    groupId: text("group_id")
+      .notNull()
+      .references(() => distributorRateGroups.id, { onDelete: "cascade" }),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.groupId, table.customerId] }),
+    index("distributor_rate_group_members_customer_idx").on(table.customerId),
+  ],
 );
 
 // --- INVOICES ---

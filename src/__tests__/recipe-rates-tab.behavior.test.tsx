@@ -85,13 +85,15 @@ async function pickDistributor(option: string) {
 
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 
-it("opens the shared list for a grouped distributor and saves the rate on the group", async () => {
+it("opens a grouped distributor's own list, marks each group price with its group and saves it on the group", async () => {
   await pickDistributor("Ali · Punjab");
-  await screen.findByText("Prices marked Group are shared with Bilal; a change to one applies to all of them. Other prices are Ali's own.");
+  await screen.findByText("A price marked with a group's name belongs to that group; a change there applies to everyone in it.");
+  await waitFor(() => expect(mocks.rates).toHaveBeenCalledWith({ data: { entityType: "distributor", entityId: "ali" } }));
   await waitFor(() => expect(mocks.rates).toHaveBeenCalledWith({ data: { entityType: "distributor_group", entityId: "g1" } }));
 
   fireEvent.click(await screen.findByRole("button", { name: /^Chips/ }));
   const row = (await screen.findByText("Chips 50g")).closest("div.flex") as HTMLElement;
+  await within(row).findByText("Punjab");
   fireEvent.click(within(row).getByRole("button"));
   const price = screen.getByLabelText("Price per carton");
   fireEvent.change(price, { target: { value: "4200" } });
@@ -107,14 +109,14 @@ it("opens an ungrouped distributor's own list", async () => {
   expect(screen.queryByRole("button", { name: "Edit group" })).toBeNull();
 });
 
-it("shows price changes before creating, and blocks members of other groups", async () => {
+it("shows price changes before creating, and lets members of other groups join", async () => {
   await choose(screen.getAllByRole("combobox")[0], "Distributor");
   const open = await screen.findByRole("button", { name: "New group" });
   await waitFor(() => expect((open as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(open);
 
-  expect((screen.getByRole("checkbox", { name: "Ali" }) as HTMLButtonElement).disabled).toBe(true);
-  expect(screen.getAllByText("In Punjab")).toHaveLength(2);
+  expect((screen.getByRole("checkbox", { name: "Ali" }) as HTMLButtonElement).disabled).toBe(false);
+  expect(screen.getAllByText("Also in Punjab")).toHaveLength(2);
   expect(button("Create group").disabled).toBe(true);
 
   fireEvent.change(screen.getByLabelText("Group name"), { target: { value: " Sindh " } });
@@ -127,7 +129,7 @@ it("shows price changes before creating, and blocks members of other groups", as
   expect((screen.getByLabelText("Chips 50g group price") as HTMLInputElement).value).toBe("4000");
 
   await screen.findByText("PKR 4,100 to PKR 4,000");
-  expect(mocks.preview).toHaveBeenLastCalledWith({ data: { addIds: ["khan", "omar"], removeIds: [], rates: [{ recipeId: "chips", pricePerCarton: "4000" }] } });
+  expect(mocks.preview).toHaveBeenLastCalledWith({ data: { name: "Sindh", addIds: ["khan", "omar"], removeIds: [], rates: [{ recipeId: "chips", pricePerCarton: "4000" }] } });
 
   fireEvent.click(button("Create group"));
   await waitFor(() => expect(mocks.create).toHaveBeenCalledWith({
@@ -172,8 +174,25 @@ it("asks before deleting a group", async () => {
 const slowRates = () =>
   mocks.rates.mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve([]), 50)));
 
+it("shows why a distributor can't join when two of their groups would price one recipe", async () => {
+  await choose(screen.getAllByRole("combobox")[0], "Distributor");
+  const open = await screen.findByRole("button", { name: "New group" });
+  await waitFor(() => expect((open as HTMLButtonElement).disabled).toBe(false));
+  fireEvent.click(open);
+  const clash = "Ali can't be in both Sindh and Punjab: both price Chips 50g (Rs 4,000.00 and Rs 4,000.00).";
+  mocks.preview.mockRejectedValue(new Error(clash));
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Sindh" } });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Ali" }));
+  fireEvent.change(await screen.findByLabelText("Recipe to add"), { target: { value: "chips" } });
+  fireEvent.change(screen.getByLabelText("Price for the recipe to add"), { target: { value: "4000" } });
+  fireEvent.click(button("Add"));
+  await screen.findByText(clash);
+  expect(button("Create group").disabled).toBe(true);
+});
+
 it("still confirms when the opened distributor leaves the group", async () => {
   await pickDistributor("Ali · Punjab");
+  fireEvent.click(await screen.findByRole("button", { name: "Punjab" }));
   fireEvent.click(await screen.findByRole("button", { name: "Edit group" }));
   fireEvent.click(await screen.findByRole("checkbox", { name: "Ali" }));
   slowRates();

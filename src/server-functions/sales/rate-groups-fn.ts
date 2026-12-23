@@ -28,6 +28,7 @@ export const previewRateGroupFn = createServerFn()
     z
       .object({
         groupId: id.optional(),
+        name: z.string().optional(),
         addIds: z.array(id),
         removeIds: z.array(id).default([]),
         rates,

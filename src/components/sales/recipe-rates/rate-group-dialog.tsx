@@ -110,7 +110,7 @@ function RateGroupForm({
   const leaving = group?.members.filter((member) => !ticked.includes(member.id)) ?? [];
   const pricesValid = prices.every((row) => priceOk(row.price));
   const rates = prices.map((row) => ({ recipeId: row.recipeId, pricePerCarton: row.price.trim() }));
-  const previewInput = useSettled({ ...(group ? { groupId: group.id } : {}), addIds, removeIds: leaving.map((m) => m.id).sort(), rates });
+  const previewInput = useSettled({ ...(group ? { groupId: group.id } : {}), name: name.trim(), addIds, removeIds: leaving.map((m) => m.id).sort(), rates });
   const settled = JSON.stringify(previewInput.rates) === JSON.stringify(rates) && previewInput.addIds.join() === addIds.join();
   const needsPreview = pricesValid && ticked.length > 0;
   const preview = useRateGroupPreview(previewInput, needsPreview && settled);
@@ -127,8 +127,9 @@ function RateGroupForm({
   const saving = create.isPending || update.isPending;
   const error = create.error ?? update.error ?? preview.error;
 
-  const otherGroupOf = (id: string) =>
-    groups.find((other) => other.id !== group?.id && other.members.some((member) => member.id === id));
+  // A distributor can be in other groups too, as long as no two of them price the same recipe.
+  const otherGroupsOf = (id: string) =>
+    groups.filter((other) => other.id !== group?.id && other.members.some((member) => member.id === id));
   const shown = distributors.filter((d) => d.name.toLowerCase().includes(search.trim().toLowerCase()));
   const recipeName = (id: string) => recipes.find((r) => r.id === id)?.name ?? "Recipe";
   const unitOf = (id: string) => (Number(recipes.find((r) => r.id === id)?.containersPerCarton ?? 0) > 0 ? "/carton" : "/pack");
@@ -185,17 +186,19 @@ function RateGroupForm({
             />
             <div className="max-h-48 divide-y overflow-y-auto rounded-md border">
               {shown.map((distributor) => {
-                const other = otherGroupOf(distributor.id);
+                const others = otherGroupsOf(distributor.id);
                 return (
                   <label key={distributor.id} className="flex items-center gap-3 px-3 py-2 text-sm">
                     <Checkbox
                       aria-label={distributor.name}
                       checked={ticked.includes(distributor.id)}
-                      disabled={!!other || saving}
+                      disabled={saving}
                       onCheckedChange={(on) => toggle(distributor.id, on === true)}
                     />
                     <span className="flex-1 truncate">{distributor.name}</span>
-                    {other && <span className="text-xs text-muted-foreground">In {other.name}</span>}
+                    {others.length > 0 && (
+                      <span className="text-xs text-muted-foreground">Also in {others.map((other) => other.name).join(", ")}</span>
+                    )}
                   </label>
                 );
               })}

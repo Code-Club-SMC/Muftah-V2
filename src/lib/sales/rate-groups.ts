@@ -38,7 +38,7 @@ export type UpdateRateGroupInput = {
   changes: RateChange[];
 };
 
-export type RateGroupPreviewInput = { groupId?: string; addIds: string[]; removeIds: string[]; rates: RateLine[] };
+export type RateGroupPreviewInput = { groupId?: string; name?: string; addIds: string[]; removeIds: string[]; rates: RateLine[] };
 
 export const ratePrice = (value: string | number) => new Big(value).toFixed(2);
 
@@ -90,6 +90,33 @@ export function sameChanges(a: RateChange[], b: RateChange[]): boolean {
   return keys(a) === keys(b);
 }
 
-/** Only distributors can be in a rate group, so any other type also leaves the group. */
-export const customerTypeUpdate = (customerType: string) =>
-  customerType === "distributor" ? { customerType } : { customerType, rateGroupId: null };
+/** Only distributors can be in a rate group, so any other type leaves every group. */
+export const leavesRateGroups = (customerType: string) => customerType !== "distributor";
+
+export type PricedGroup = { id: string; name: string; rates: RateLine[] };
+
+const rupees = (value: string) =>
+  `Rs ${Number(value).toLocaleString("en-PK", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+/**
+ * Two of a distributor's groups must never price the same recipe, or the app could not
+ * tell which price to charge. Returns the message for the first recipe `group` prices that
+ * one of `others` also prices, or null when they don't overlap.
+ */
+export function findGroupClash(input: {
+  customerName: string;
+  group: PricedGroup;
+  others: PricedGroup[];
+  recipeName: (id: string) => string;
+}): string | null {
+  for (const line of input.group.rates) {
+    for (const other of input.others) {
+      if (other.id === input.group.id) continue;
+      const theirs = other.rates.find((rate) => rate.recipeId === line.recipeId);
+      if (theirs) {
+        return `${input.customerName} can't be in both ${input.group.name} and ${other.name}: both price ${input.recipeName(line.recipeId)} (${rupees(line.pricePerCarton)} and ${rupees(theirs.pricePerCarton)}).`;
+      }
+    }
+  }
+  return null;
+}
