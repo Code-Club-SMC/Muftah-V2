@@ -33,8 +33,8 @@ import {
   TimelineIcon,
   TimelineContent,
   TimelineTitle,
-  TimelineDescription,
 } from "@/components/ui/timeline";
+import { InvoiceTimelineLines } from "@/components/sales/invoice-timeline-lines";
 import {
   ArrowLeft,
   Printer,
@@ -516,9 +516,7 @@ function InvoiceDetailContent({ invoiceId }: { invoiceId: string }) {
                               {formatDistanceToNow(new Date(event.eventDate), { addSuffix: true })}
                             </time>
                           </div>
-                          {event.description && (
-                            <TimelineDescription>{event.description}</TimelineDescription>
-                          )}
+                          <InvoiceTimelineLines event={event} />
                           {(event.actor?.name || event.actorName) && (
                             <p className="text-xs text-muted-foreground mt-1">
                               By {event.actor?.name ?? event.actorName}

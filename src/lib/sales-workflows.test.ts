@@ -220,9 +220,9 @@ describe("sales workflow regressions", () => {
 
     expect(invoiceSource).toContain('eventType: "updated"');
     expect(invoiceSource).toContain('title: `Invoice ${existing.invoiceNumber} updated`');
-    expect(invoiceSource).toContain("Invoice Expense:");
     expect(invoiceSource).toContain("updateChangeMetadata.expenses");
-    expect(invoiceSource).toContain("description: updateChanges.join");
+    expect(invoiceSource).toContain("description: describeInvoiceUpdate(updateChangeMetadata)");
+    expect(invoiceSource).toContain("actorName: context.session.user.name");
   });
 
   it("keeps ledger date filters end-of-day safe and prevents non-chronological running-balance resorting", () => {

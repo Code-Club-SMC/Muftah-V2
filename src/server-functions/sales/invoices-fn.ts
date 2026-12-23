@@ -30,6 +30,7 @@ import {
 } from "@/lib/sales/invoice-line-pricing";
 import { postInvoice } from "./invoice-posting-service";
 import { recordInvoiceTimelineEvent } from "./invoice-timeline-log";
+import { describeInvoiceUpdate } from "@/lib/sales/invoice-timeline-format";
 import { addPaymentsToInvoice, recalculateInvoiceSettlement } from "./settlement-service";
 import {
   assertSettlementDueDate,
@@ -123,7 +124,6 @@ const buildCustomerTypeCondition = (
 
 const roundMoney = (value: number) => Number(value.toFixed(2));
 
-const formatMoney = (value: number) => `PKR ${roundMoney(value).toFixed(2)}`;
 
 const getInvoicePricingMode = (
   customerType: string | null | undefined,
@@ -1450,14 +1450,12 @@ export const updateInvoiceFn = createServerFn()
         }
       }
 
-      const updateChanges: string[] = [];
       const updateChangeMetadata: Record<
         string,
         { old: unknown; new: unknown }
       > = {};
 
       if (existing.warehouseId !== data.warehouseId) {
-        updateChanges.push("Warehouse changed");
         updateChangeMetadata.warehouseId = {
           old: existing.warehouseId,
           new: data.warehouseId,
@@ -1468,9 +1466,6 @@ export const updateInvoiceFn = createServerFn()
         roundMoney(Number(existing.expenses)) !==
         roundMoney(Number(data.expenses ?? 0))
       ) {
-        updateChanges.push(
-          `Invoice Expense: ${formatMoney(Number(existing.expenses))} -> ${formatMoney(Number(data.expenses ?? 0))}`,
-        );
         updateChangeMetadata.expenses = {
           old: Number(existing.expenses),
           new: Number(data.expenses ?? 0),
@@ -1481,7 +1476,6 @@ export const updateInvoiceFn = createServerFn()
         normalizeText(existing.expensesDescription) !==
         normalizeText(data.expensesDescription)
       ) {
-        updateChanges.push("Invoice Expense Note updated");
         updateChangeMetadata.expensesDescription = {
           old: existing.expensesDescription ?? null,
           new: data.expensesDescription ?? null,
@@ -1492,9 +1486,6 @@ export const updateInvoiceFn = createServerFn()
         roundMoney(Number(existing.invoiceDiscount ?? 0)) !==
         roundMoney(invoiceDiscount)
       ) {
-        updateChanges.push(
-          `Discount: ${formatMoney(Number(existing.invoiceDiscount ?? 0))} -> ${formatMoney(invoiceDiscount)}`,
-        );
         updateChangeMetadata.invoiceDiscount = {
           old: Number(existing.invoiceDiscount ?? 0),
           new: invoiceDiscount,
@@ -1505,7 +1496,6 @@ export const updateInvoiceFn = createServerFn()
         normalizeText(existing.invoiceDiscountDescription) !==
         normalizeText(data.invoiceDiscountDescription)
       ) {
-        updateChanges.push("Discount Note updated");
         updateChangeMetadata.invoiceDiscountDescription = {
           old: existing.invoiceDiscountDescription ?? null,
           new: data.invoiceDiscountDescription ?? null,
@@ -1515,9 +1505,6 @@ export const updateInvoiceFn = createServerFn()
       if (
         roundMoney(Number(existing.amount)) !== roundMoney(netInvoiceAmount)
       ) {
-        updateChanges.push(
-          `Net Sale Amount: ${formatMoney(Number(existing.amount))} -> ${formatMoney(netInvoiceAmount)}`,
-        );
         updateChangeMetadata.amount = {
           old: Number(existing.amount),
           new: netInvoiceAmount,
@@ -1527,9 +1514,6 @@ export const updateInvoiceFn = createServerFn()
       if (
         roundMoney(Number(existing.totalPrice)) !== roundMoney(totalPayable)
       ) {
-        updateChanges.push(
-          `Total Payable: ${formatMoney(Number(existing.totalPrice))} -> ${formatMoney(totalPayable)}`,
-        );
         updateChangeMetadata.totalPrice = {
           old: Number(existing.totalPrice),
           new: totalPayable,
@@ -1540,9 +1524,6 @@ export const updateInvoiceFn = createServerFn()
         formatDateValue(existing.paymentDueDate) !==
         formatDateValue(data.paymentDueDate)
       ) {
-        updateChanges.push(
-          `Payment Due Date: ${formatDateValue(existing.paymentDueDate)} -> ${formatDateValue(data.paymentDueDate)}`,
-        );
         updateChangeMetadata.paymentDueDate = {
           old: existing.paymentDueDate ?? null,
           new: data.paymentDueDate ?? null,
@@ -1550,7 +1531,6 @@ export const updateInvoiceFn = createServerFn()
       }
 
       if (normalizeText(existing.remarks) !== normalizeText(data.remarks)) {
-        updateChanges.push("Remarks updated");
         updateChangeMetadata.remarks = {
           old: existing.remarks ?? null,
           new: data.remarks ?? null,
@@ -1571,7 +1551,6 @@ export const updateInvoiceFn = createServerFn()
       );
 
       if (existingItemsSignature !== updatedItemsSignature) {
-        updateChanges.push("Line items updated");
         updateChangeMetadata.items = {
           old: existingItemsSignature,
           new: updatedItemsSignature,
@@ -1713,15 +1692,16 @@ export const updateInvoiceFn = createServerFn()
         })
         .where(eq(customers.id, customerId));
 
-      if (updateChanges.length > 0) {
+      if (Object.keys(updateChangeMetadata).length > 0) {
         await recordInvoiceTimelineEvent(
           {
             invoiceId: data.id,
             eventType: "updated",
             title: `Invoice ${existing.invoiceNumber} updated`,
-            description: updateChanges.join(". "),
+            description: describeInvoiceUpdate(updateChangeMetadata).join("\n"),
             metadata: updateChangeMetadata,
             actorId: userId,
+            actorName: context.session.user.name,
           },
           tx,
         );

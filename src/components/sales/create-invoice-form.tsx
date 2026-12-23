@@ -673,7 +673,7 @@ export const CreateInvoiceForm = ({ onSuccess, onCancel, onDirtyChange, initialD
 
     // Overlay entity-specific configured carton rates into global recipe base rates.
     // Non-distributor priority: order booker -> general walk-in -> global recipe rate.
-    // ratePerPack rounds exactly as the server does. A different rounding would give a
+    // ratePerPack must match the server exactly. A different pack rate would give a
     // different carton rate, causing "Payments cannot exceed invoice total".
     const recipePriceMapWithEntityRates = useMemo(() => {
         const map = new Map(recipePriceMap);
