@@ -1,0 +1,1 @@
+ALTER TABLE "payslips" ADD COLUMN "bonus_reason" text;

@@ -58,6 +58,7 @@ export type PayslipData = {
     incentiveAmount: string | null;
     commissionAmount: string | null;
     bonusAmount: string | null;
+    bonusReason?: string | null;
     absentDeduction: string | null;
     leaveDeduction: string | null;
     notEmployedDeduction: string | null;
@@ -229,7 +230,7 @@ export const PayslipView = ({
                 ? [{ label: "Commission", value: toN(payslip.commissionAmount) }]
                 : []),
         ...(toN(payslip.bonusAmount) > 0
-            ? [{ label: "Eid Allowance", value: toN(payslip.bonusAmount) }]
+            ? [{ label: payslip.bonusReason ? `Bonus (${payslip.bonusReason})` : "Eid Allowance", value: toN(payslip.bonusAmount) }]
             : []),
     ];
 

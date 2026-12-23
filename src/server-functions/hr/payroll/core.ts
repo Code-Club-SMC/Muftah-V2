@@ -409,6 +409,8 @@ export type GeneratePayslipInput = {
   attendanceAdjustments?: AttendanceDeductionAdjustments;
   /** User-entered payslip remarks. If omitted, stored as empty string. */
   remarks?: string;
+  /** Why the bonus was paid. Stored only when a bonus amount is entered. */
+  bonusReason?: string;
 };
 
 export async function generateEmployeePayslipCore(
@@ -430,6 +432,7 @@ export async function generateEmployeePayslipCore(
     earlyCutoffDate,
     ignorePastUnmarkedDays = false,
     remarks = "",
+    bonusReason,
   } = input;
 
   await assertDeviceAttendanceResolved(db, employeeId, payrollPeriod.startDate, earlyCutoffDate ?? payrollPeriod.endDate);
@@ -798,6 +801,7 @@ export async function generateEmployeePayslipCore(
           ? (commissionBreakdownSnapshot.length > 0 ? commissionBreakdownSnapshot : null)
           : commissionBreakdownSnapshot,
         bonusAmount: payslipCalc.bonusAmount.toString(),
+        bonusReason: payslipCalc.bonusAmount > 0 ? bonusReason?.trim() || null : null,
 
         absentDeduction: payslipCalc.absentDeduction.toString(),
         leaveDeduction: payslipCalc.leaveDeduction.toString(),

@@ -2,7 +2,7 @@ import { useForm, useStore } from "@tanstack/react-form";
 import { Link } from "@tanstack/react-router";
 import { Loader2, Plus, Trash2, AlertCircle, Calculator, Info, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
@@ -211,6 +211,7 @@ export const SalaryCalculatorForm = ({ employeeId, month, onSuccess, isOpen }: S
     const form = useForm({
         defaultValues: {
             bonus: "",
+            bonusReason: "",
             incentive: "",
             tax: "",
             advance: "",
@@ -222,6 +223,7 @@ export const SalaryCalculatorForm = ({ employeeId, month, onSuccess, isOpen }: S
     });
 
     const formValues = useStore(form.store, (state: any) => state.values);
+    const bonusReasonMissing = (parseFloat(formValues.bonus) || 0) > 0 && !formValues.bonusReason.trim();
 
     const { data: calculation, isFetching, isLoading, isError, error } = usePreviewPayslip({
         employeeId,
@@ -295,7 +297,7 @@ export const SalaryCalculatorForm = ({ employeeId, month, onSuccess, isOpen }: S
     };
 
     const handleSave = (customIgnore?: boolean) => {
-        if (!calculation) return;
+        if (!calculation || bonusReasonMissing) return;
 
         let finalRemarks = formValues.remarks || "";
         const hasWaivers = !!(
@@ -336,6 +338,7 @@ export const SalaryCalculatorForm = ({ employeeId, month, onSuccess, isOpen }: S
                 advanceDeduction: formValues.advance === "" ? undefined : (parseFloat(formValues.advance) || 0),
                 overtimeMultiplier: parseFloat(formValues.overtimeMultiplier) || 1.0,
             },
+            bonusReason: formValues.bonusReason.trim() || undefined,
             arrears: selectedArrearsKeys.size > 0 ? {
                 arrearsFromMonths: Array.from(selectedArrearsKeys),
                 arrearsAmount: Array.from(selectedArrearsKeys).reduce((sum, key) => {
@@ -1054,6 +1057,21 @@ export const SalaryCalculatorForm = ({ employeeId, month, onSuccess, isOpen }: S
                                     </Field>
                                 )}
                             </form.Field>
+                            <form.Field name="bonusReason">
+                                {(field) => (
+                                    <Field data-invalid={bonusReasonMissing || undefined}>
+                                        <FieldLabel>Bonus Reason</FieldLabel>
+                                        <Input
+                                            value={field.state.value}
+                                            onChange={(e: ChangeEvent<HTMLInputElement>) => field.handleChange(e.target.value)}
+                                            placeholder="e.g. Eid ul Fitr"
+                                            maxLength={200}
+                                            aria-invalid={bonusReasonMissing || undefined}
+                                        />
+                                        {bonusReasonMissing && <FieldError>Enter why this bonus is paid.</FieldError>}
+                                    </Field>
+                                )}
+                            </form.Field>
                             <form.Field name="incentive">
                                 {(field) => (
                                     <Field>
@@ -1666,7 +1684,7 @@ export const SalaryCalculatorForm = ({ employeeId, month, onSuccess, isOpen }: S
                                 { label: "Overtime Pay", val: calculation.overtimeAmount },
                                 { label: "Night Shift Allowance", val: calculation.nightShiftAllowanceAmount },
                                 { label: "Incentive / Arrears", val: calculation.incentiveAmount },
-                                { label: "Bonus", val: calculation.bonusAmount },
+                                { label: formValues.bonusReason.trim() ? `Bonus (${formValues.bonusReason.trim()})` : "Bonus", val: calculation.bonusAmount },
                             ].filter(r => r.val > 0).map(({ label, val }) => (
                                 <div key={label} className="flex justify-between py-0.5 border-b border-dashed border-border/40">
                                     <span className="text-muted-foreground">+ {label}</span>
@@ -1769,7 +1787,7 @@ export const SalaryCalculatorForm = ({ employeeId, month, onSuccess, isOpen }: S
                     <Button
                         className="flex-1"
                         onClick={() => handleSave()}
-                        disabled={saveMutation.isPending || !calculation}
+                        disabled={saveMutation.isPending || !calculation || bonusReasonMissing}
                     >
                     {saveMutation.isPending
                             ? <><Loader2 className="mr-2 size-4 animate-spin" /> Saving…</>

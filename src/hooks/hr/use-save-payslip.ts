@@ -25,6 +25,7 @@ type SavePayslipInput = {
   ignorePastUnmarkedDays?: boolean;
   attendanceAdjustments?: AttendanceDeductionAdjustments;
   remarks?: string;
+  bonusReason?: string;
 };
 
 export function useSavePayslip(onSuccess?: () => void) {

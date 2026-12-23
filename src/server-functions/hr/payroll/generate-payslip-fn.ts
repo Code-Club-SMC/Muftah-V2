@@ -73,7 +73,12 @@ export const generateEmployeePayslipFn = createServerFn()
         })
         .optional(),
       remarks: z.string().optional(),
-    }),
+      bonusReason: z.string().max(200).optional(),
+    })
+    .refine(
+      (d) => !((d.additionalAmounts?.bonusAmount ?? 0) > 0) || !!d.bonusReason?.trim(),
+      { message: "Enter a reason for the bonus", path: ["bonusReason"] },
+    ),
   )
   .handler(async ({ data, context }) => {
     const payroll = await db.query.payrolls.findFirst({

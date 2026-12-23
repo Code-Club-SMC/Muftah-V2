@@ -497,10 +497,15 @@ export const saveEmployeePayslipFn = createServerFn()
       ignorePastUnmarkedDays: z.boolean().optional(),
       attendanceAdjustments: attendanceAdjustmentsSchema,
       remarks: z.string().optional(),
-    }),
+      bonusReason: z.string().max(200).optional(),
+    })
+    .refine(
+      (d) => !(Number(d.additionalAmounts?.bonusAmount ?? 0) > 0) || !!d.bonusReason?.trim(),
+      { message: "Enter a reason for the bonus", path: ["bonusReason"] },
+    ),
   )
   .handler(async ({ data, context }) => {
-    const { employeeId, month, deductionConfig, additionalAmounts, arrears, remarks, attendanceAdjustments } = data;
+    const { employeeId, month, deductionConfig, additionalAmounts, arrears, remarks, bonusReason, attendanceAdjustments } = data;
     const payrollPeriod = getPayrollPeriodForMonthKey(month);
 
     let payroll = await db.query.payrolls.findFirst({
@@ -538,6 +543,7 @@ export const saveEmployeePayslipFn = createServerFn()
         earlyCutoffDate: data.earlyCutoffDate,
         ignorePastUnmarkedDays: data.ignorePastUnmarkedDays,
         remarks,
+        bonusReason,
       },
       context.session.user.id,
     );
