@@ -221,6 +221,7 @@ export function CreateOrderPadDialog({ orderBookers }: CreateOrderPadDialogProps
   const [open, setOpen] = useState(false);
   const [manualRateOverrides, setManualRateOverrides] = useState<Set<number>>(new Set());
   const [customerTargetType, setCustomerTargetType] = useState<"retailer" | "distributor">("retailer");
+  const [distributorId, setDistributorId] = useState("");
   const create = useCreateOrder();
   const navigate = useNavigate();
 
@@ -296,6 +297,7 @@ export function CreateOrderPadDialog({ orderBookers }: CreateOrderPadDialogProps
             setOpen(false);
             toast.success("Order and trip created");
             form.reset();
+            setDistributorId("");
             setManualRateOverrides(new Set());
           },
         },
@@ -337,24 +339,30 @@ export function CreateOrderPadDialog({ orderBookers }: CreateOrderPadDialogProps
     enabled: !!orderBookerId,
   });
 
-  // Fetch configured recipe rates for the selected order booker.
-  // This is the primary rate source — when a recipe is selected, its
-  // configured carton price is auto-populated into the rate field.
-  const { data: obRecipeRates } = useQuery({
-    queryKey: ["entity-recipe-rates", "rates", "order_booker", orderBookerId],
-    queryFn: () => getRecipeRatesForEntityFn({ data: { entityType: "order_booker", entityId: orderBookerId } }),
-    enabled: !!orderBookerId,
+  // Where the rate comes from: an order for a distributor uses that distributor's
+  // rates (a group member's rows already hold the group prices); any other order
+  // uses the order booker's rates.
+  const forDistributor = customerTargetType === "distributor";
+  const rateEntity = forDistributor
+    ? { entityType: "distributor" as const, entityId: distributorId }
+    : { entityType: "order_booker" as const, entityId: orderBookerId };
+  const { data: configuredRates, isSuccess: ratesLoaded } = useQuery({
+    queryKey: ["entity-recipe-rates", "rates", rateEntity.entityType, rateEntity.entityId],
+    queryFn: () => getRecipeRatesForEntityFn({ data: rateEntity }),
+    enabled: !!rateEntity.entityId,
   });
+  const ratesReady = !!rateEntity.entityId && ratesLoaded;
+  const rateOwnerLabel = forDistributor ? "this distributor" : "this order booker";
 
   // Map: recipeId → configured carton price
   const obRateMap = useMemo(() => {
     const map = new Map<string, number>();
-    if (!obRecipeRates) return map;
-    for (const r of obRecipeRates as EntityRecipeRate[]) {
+    if (!configuredRates || !rateEntity.entityId) return map;
+    for (const r of configuredRates as EntityRecipeRate[]) {
       map.set(r.recipeId, r.pricePerCarton);
     }
     return map;
-  }, [obRecipeRates]);
+  }, [configuredRates, rateEntity.entityId]);
 
   // Global order totals — rate is now the configured price (no admin margin, no factory cost derivation).
   const { totalSale, obMarginRate, obMarginAmount } = useMemo(() => {
@@ -370,21 +378,25 @@ export function CreateOrderPadDialog({ orderBookers }: CreateOrderPadDialogProps
 
   // Auto-populate rate from configured OB carton price when a recipe is selected
   // (unless the user has manually overridden the rate for that line).
+  // When the customer changes, a rate from the old one must not stay behind: a
+  // product with no rate for the new customer goes back to 0 until it is typed.
   useEffect(() => {
+    // With no customer chosen yet the map is empty, so lines clear instead of keeping old rates.
+    if (rateEntity.entityId && !ratesLoaded) return;
     items.forEach((item, idx) => {
       if (manualRateOverrides.has(idx)) return;
       if (!item.recipeId) return;
 
       const configuredRate = obRateMap.get(item.recipeId);
-      if (configuredRate !== undefined && configuredRate > 0) {
-        const rounded = Math.round(configuredRate * 100) / 100;
-        if (rounded !== item.rate) {
-          form.setFieldValue(`items[${idx}].rate`, rounded);
-        }
+      const next = configuredRate !== undefined && configuredRate > 0
+        ? Math.round(configuredRate * 100) / 100
+        : 0;
+      if (next !== item.rate) {
+        form.setFieldValue(`items[${idx}].rate`, next);
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [items, obRateMap]);
+  }, [items, obRateMap, rateEntity.entityId, ratesLoaded]);
 
   const handleProductChange = useCallback(
     (index: number, productId: string) => {
@@ -515,6 +527,7 @@ export function CreateOrderPadDialog({ orderBookers }: CreateOrderPadDialogProps
               </Label>
               <Select value={customerTargetType} onValueChange={(v: "retailer" | "distributor") => {
                 setCustomerTargetType(v);
+                setDistributorId("");
                 form.setFieldValue("shopkeeperName", "");
                 form.setFieldValue("shopkeeperMobile", "");
                 form.setFieldValue("shopkeeperAddress", "");
@@ -575,6 +588,7 @@ export function CreateOrderPadDialog({ orderBookers }: CreateOrderPadDialogProps
                       <Select value={field.state.value} onValueChange={(v) => {
                         field.handleChange(v);
                         const matched = distributors.find(d => d.name === v);
+                        setDistributorId(matched?.id ?? "");
                         if (matched) {
                           form.setFieldValue("shopkeeperMobile", matched.mobileNumber || "");
                           form.setFieldValue("shopkeeperAddress", matched.address || "");
@@ -809,6 +823,8 @@ export function CreateOrderPadDialog({ orderBookers }: CreateOrderPadDialogProps
                   products={products ?? []}
                   form={form}
                   obRateMap={obRateMap}
+                  ratesReady={ratesReady}
+                  rateOwnerLabel={rateOwnerLabel}
                   isManualOverride={manualRateOverrides.has(index)}
                   onProductChange={handleProductChange}
                   onRecipeChange={handleRecipeChange}
@@ -906,6 +922,8 @@ function OrderLineItem({
   products,
   form,
   obRateMap,
+  ratesReady,
+  rateOwnerLabel,
   isManualOverride,
   onProductChange,
   onRecipeChange,
@@ -919,6 +937,8 @@ function OrderLineItem({
   products: any[];
   form: any;
   obRateMap: Map<string, number>;
+  ratesReady: boolean;
+  rateOwnerLabel: string;
   isManualOverride: boolean;
   onProductChange: (idx: number, productId: string) => void;
   onRecipeChange: (
@@ -1129,12 +1149,12 @@ function OrderLineItem({
                     ? ` · ~${formatPKR(configuredRate! / selectedRecipe.containersPerCarton)}/pack`
                     : ""}
                 </span>
-              ) : (
+              ) : ratesReady ? (
                 <span className="text-[10px] text-amber-500 flex items-center gap-1">
                   <AlertTriangle className="size-2.5" />
-                  No rate configured for this order booker — enter manually
+                  No rate set for {rateOwnerLabel}. Enter it by hand, or set it in Configurations → Recipe Rates.
                 </span>
-              )}
+              ) : null}
             </div>
             <div className="flex items-center gap-2">
               {isManualOverride && (

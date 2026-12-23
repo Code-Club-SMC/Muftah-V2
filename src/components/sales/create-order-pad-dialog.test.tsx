@@ -19,4 +19,11 @@ describe("CreateOrderPadDialog trip details", () => {
     expect(source).toContain('queryKey: ["orderBookerTripEligibility", orderBookerId, tripDate]');
     expect(source).toContain("disabled={create.isPending || isCheckingTripEligibility || !!blockedReason}");
   });
+
+  it("prices a distributor's order from that distributor's rates and says when one is missing", () => {
+    expect(source).toContain('{ entityType: "distributor" as const, entityId: distributorId }');
+    expect(source).toContain('{ entityType: "order_booker" as const, entityId: orderBookerId }');
+    expect(source).toContain("setDistributorId(matched?.id ?? \"\")");
+    expect(source).toContain("No rate set for {rateOwnerLabel}");
+  });
 });

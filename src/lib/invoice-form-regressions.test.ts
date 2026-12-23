@@ -192,6 +192,13 @@ describe("invoice create/edit regressions", () => {
     expect(ratePerPack(4000, 12)).toBeCloseTo(333.3333, 4);
     // Rebuilding the carton rate from the pack rate gives back the saved rate.
     expect(roundMoney(ratePerPack(2050, 12) * 12)).toBe(2050);
+    // Reopening an invoice refills a line from the saved rate: Rs 2,050, not 2,049.96.
+    expect(
+      getPreviewPerCartonPrice(
+        { recipe: { containersPerCarton: 12 } } as any,
+        { invoicePricePerPack: ratePerPack(2050, 12), retailPricePerPack: 0 },
+      ),
+    ).toBe(2050);
     for (const file of ["invoices-fn", "invoice-posting-service"])
       expect(readFileSync(resolve(process.cwd(), `src/server-functions/sales/${file}.ts`), "utf8"))
         .toContain("ratePerPack(rate.pricePerCarton, recipeContainersMap.get(rate.recipeId))");
