@@ -22,7 +22,6 @@ import {
 import { CustomerPagination } from "@/components/sales/customer-pagination";
 import { BookOpen, Plus, Trash2, Truck } from "lucide-react";
 import { CreateDistributorDialog } from "@/components/sales/create-distributor-dialog";
-import { useClearDistributorLedgerSeed } from "@/hooks/sales/use-clear-distributor-ledger-seed";
 import {
   useGetDrivers,
   useGetDriverTrips,
@@ -96,44 +95,16 @@ function DistributorsTab() {
   const [createOpen, setCreateOpen] = useState(false);
   const { data } = useGetDistributors(page, 20);
   const navigate = useNavigate();
-  const clearSeed = useClearDistributorLedgerSeed();
 
   const distributors = data?.data || [];
   const total = data?.total || 0;
   const pageCount = data?.pageCount || 1;
-
-  const handleClearSeed = () => {
-    if (!window.confirm("This will delete all demo invoices, payments, and slip records for the seeded distributor. Are you sure?")) {
-      return;
-    }
-    clearSeed.mutate(undefined, {
-      onSuccess: (result) => {
-        if (result.success) {
-          toast.success(result.message);
-        } else {
-          toast.info(result.message);
-        }
-      },
-      onError: (err) => {
-        toast.error(err instanceof Error ? err.message : "Failed to clear seed data");
-      },
-    });
-  };
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h3 className="text-lg font-semibold">Distributors</h3>
         <div className="flex items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={handleClearSeed}
-            disabled={clearSeed.isPending}
-          >
-            <Trash2 className="size-4 mr-1.5" />
-            {clearSeed.isPending ? "Clearing..." : "Clear Seed Data"}
-          </Button>
           <Button size="sm" onClick={() => setCreateOpen(true)}>
             <Plus className="size-4 mr-1.5" />
             Add Distributor
