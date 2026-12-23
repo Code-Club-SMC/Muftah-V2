@@ -21,6 +21,7 @@ import { updateCustomerFn } from "@/server-functions/sales/customers-fn";
 import { toast } from "sonner";
 import { CustomerCreditSection } from "@/components/sales/customer-credit-section";
 import { EditDistributorDetailsDialog } from "@/components/sales/edit-distributor-details-dialog";
+import { DeleteDistributorDialog } from "@/components/sales/delete-distributor-dialog";
 
 const PKR = (v: number) =>
   `PKR ${v.toLocaleString("en-PK", { minimumFractionDigits: 2 })}`;
@@ -117,6 +118,7 @@ function DistributorProfilePage() {
           </p>
         </div>
         <EditDistributorDetailsDialog customer={customer as any} />
+        <DeleteDistributorDialog customer={customer} />
         <Button
           size="sm"
           variant="outline"

@@ -35,7 +35,7 @@ export interface LogActivityParams {
  * Extract the client IP from request headers (Railway / reverse proxy aware).
  * Returns null when called outside a request context.
  */
-function getClientIp(): string | null {
+export function getClientIp(): string | null {
   try {
     const headers = getRequestHeaders() as unknown as Record<
       string,
