@@ -3,6 +3,7 @@ import { format, parseISO } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Printer, Edit2 } from "lucide-react";
 import { OverrideBradfordDialog } from "./override-bradford-dialog";
+import type { SlipAdvance } from "@/lib/hr/advance-history";
 import { isRecoveryBreakdown, type LegacyCommissionLine, type PayslipCommissionBreakdown, type RecoveryCommissionBreakdown } from "@/lib/order-booker/recovery-commission";
 
 /** Old payslips store per-order lines; recovery-based payslips (phase 6) are shown separately. */
@@ -80,7 +81,12 @@ type PayslipViewProps = {
     showActions?: boolean;
     /** Account(s) the salary was paid from, or "Not paid yet". Row hidden when undefined. */
     paidFrom?: string;
+    /** Advance still owed after this salary. Line hidden when there is none to show. */
+    advance?: SlipAdvance | null;
 };
+
+/** Text typed by a user, made safe to write into the print page's HTML. */
+const escapeHtml = (text: string) => text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 
 // ── Labels matching official payslip exactly ────────────────────────────────
 const allowanceLabels: Record<string, string> = {
@@ -154,6 +160,7 @@ export const PayslipView = ({
     payslip,
     showActions = true,
     paidFrom,
+    advance,
 }: PayslipViewProps) => {
     const { employee, payroll } = payslip;
     const [overrideOpen, setOverrideOpen] = useState(false);
@@ -230,7 +237,7 @@ export const PayslipView = ({
                 ? [{ label: "Commission", value: toN(payslip.commissionAmount) }]
                 : []),
         ...(toN(payslip.bonusAmount) > 0
-            ? [{ label: payslip.bonusReason ? `Bonus (${payslip.bonusReason})` : "Eid Allowance", value: toN(payslip.bonusAmount) }]
+            ? [{ label: payslip.bonusReason || "Eid Allowance", value: toN(payslip.bonusAmount) }]
             : []),
     ];
 
@@ -264,6 +271,10 @@ export const PayslipView = ({
     const ep = [...earnings, ...Array(rowCount - earnings.length).fill(null)];
     const dp = [...deductions, ...Array(rowCount - deductions.length).fill(null)];
 
+    const advanceNote = advance
+        ? `Advance left: Rs ${rupees(Number(advance.left))}${Number(advance.cut) > 0 ? ` (after Rs ${rupees(Number(advance.cut))} cut from this salary)` : ""}`
+        : null;
+
     // ── Formatted values ─────────────────────────────────────────────────────
     const payrollMonthFmt = format(parseISO(payroll.month), "MMM-yy");   // "Mar-26"
     const vacBalance = payslip.vacationBalance != null ? `${payslip.vacationBalance} Days` : "—";
@@ -283,7 +294,7 @@ export const PayslipView = ({
             const d = deductions[i];
             earningRows.push(
                 e
-                    ? `<td class="ecell">${e.label}</td><td class="ecell tc">${e.qty ?? ""}</td><td class="ecell tr bdr">${fmt(e.value)}</td>`
+                    ? `<td class="ecell">${escapeHtml(e.label)}</td><td class="ecell tc">${e.qty ?? ""}</td><td class="ecell tr bdr">${fmt(e.value)}</td>`
                     : `<td class="ecell"></td><td class="ecell"></td><td class="ecell bdr"></td>`
             );
             deductRows.push(
@@ -451,7 +462,7 @@ body { font-family: Arial, sans-serif; font-size:11px; color:#111; background:#f
           <td class="net-n">${fmt(netPay)}</td>
           <td class="net-l">PKR</td>
         </tr>
-        ${paidFrom !== undefined ? `<tr><td class="tot-l" colspan="4">Paid from</td><td class="tot-n" colspan="2">${paidFrom.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)}</td></tr>` : ""}
+        ${paidFrom !== undefined ? `<tr><td class="tot-l" colspan="4">Paid from</td><td class="tot-n" colspan="2">${escapeHtml(paidFrom)}</td></tr>` : ""}
       </tbody>
     </table>
 
@@ -497,7 +508,8 @@ body { font-family: Arial, sans-serif; font-size:11px; color:#111; background:#f
 
   <!-- Remarks -->
   <div class="remarks">
-    ${payslip.remarks || "Salaries are paid as per company policy."}
+    ${advanceNote ? `<div style="font-weight:700;margin-bottom:4px">${advanceNote}</div>` : ""}
+    <div>${escapeHtml(payslip.remarks || "Salaries are paid as per company policy.")}</div>
   </div>
 
 </div><!-- /payslip -->
@@ -751,8 +763,12 @@ body { font-family: Arial, sans-serif; font-size:11px; color:#111; background:#f
                     marginTop: 16,
                     marginBottom: 32,
                     fontSize: 11,
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 4,
                 }}>
-                    {payslip.remarks || "Salaries are paid as per company policy."}
+                    {advanceNote && <div style={{ fontWeight: 700 }}>{advanceNote}</div>}
+                    <div>{payslip.remarks || "Salaries are paid as per company policy."}</div>
                 </div>
 
             </div>{/* /printRef */}

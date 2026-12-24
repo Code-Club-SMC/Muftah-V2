@@ -35,7 +35,7 @@ export const PayslipDialog = ({ open, onOpenChange, payslip }: Props) => {
     >
       {payslip ? (
         <>
-          <PayslipView payslip={payslip} showActions={true} paidFrom={paidFrom} />
+          <PayslipView payslip={payslip} showActions={true} paidFrom={paidFrom} advance={history?.advance} />
           {history && <SalaryPaymentsPanel history={history} />}
         </>
       ) : (

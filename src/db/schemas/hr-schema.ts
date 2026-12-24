@@ -456,7 +456,7 @@ export const payslips = pgTable(
     scale: 2,
   }).default("0"),
   bonusAmount: decimal("bonus_amount", { precision: 12, scale: 2 }).default("0"),
-  // Why the bonus was paid (e.g. "Eid ul Fitr"). Required by the calculator when a bonus is entered.
+  // The name HR gives the bonus (e.g. "Eid Bonus"), printed as is on the payslip. Required when a bonus is entered.
   bonusReason: text("bonus_reason"),
 
   // Deductions

@@ -8,6 +8,7 @@ describe("SalaryPaymentsPanel", () => {
   it("lists payments with reversals and the distributor's part", () => {
     render(<SalaryPaymentsPanel history={{
       state: { status: "paid", net: "26200.00", paid: "26200.00", due: "0.00", overpaid: "0.00" },
+      advance: null,
       paidFrom: "Bank Alfalah",
       distributorPaid: "5000.00",
       payments: [
@@ -21,7 +22,7 @@ describe("SalaryPaymentsPanel", () => {
   });
 
   it("says when nothing is paid yet", () => {
-    render(<SalaryPaymentsPanel history={{ state: { status: "unpaid", net: "26200.00", paid: "0.00", due: "26200.00", overpaid: "0.00" }, paidFrom: null, distributorPaid: "0.00", payments: [] }} />);
+    render(<SalaryPaymentsPanel history={{ state: { status: "unpaid", net: "26200.00", paid: "0.00", due: "26200.00", overpaid: "0.00" }, advance: null, paidFrom: null, distributorPaid: "0.00", payments: [] }} />);
     expect(screen.getByText("Not paid yet")).toBeTruthy();
   });
 });

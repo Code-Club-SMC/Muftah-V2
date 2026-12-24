@@ -4,6 +4,7 @@ import { createId } from "@paralleldrive/cuid2";
 import type { db } from "@/db";
 import { transactions, wallets } from "@/db/schemas/finance-schema";
 import { advanceInstallments, employees, payrolls, payslips, salaryAdvances, salaryPayments } from "@/db/schemas/hr-schema";
+import { advanceLeftOnSlip } from "@/lib/hr/advance-history";
 import {
   effectiveDateFromKey,
   overpaidRecoveryReason,
@@ -482,7 +483,8 @@ export async function loadRegisterPayments(executor: Executor, payrollId: string
 export async function getSlipPaymentHistory(executor: Executor, payslipId: string) {
   const slip = await executor.query.payslips.findFirst({
     where: eq(payslips.id, payslipId),
-    columns: { id: true, payrollId: true, employeeId: true, netSalary: true },
+    columns: { id: true, payrollId: true, employeeId: true, netSalary: true, createdAt: true },
+    with: { payroll: { columns: { month: true } } },
   });
   if (!slip) throw new Error("Payslip not found");
   const rows = await executor.query.salaryPayments.findMany({
@@ -503,8 +505,31 @@ export async function getSlipPaymentHistory(executor: Executor, payslipId: strin
       eq(advanceInstallments.payslipId, slip.id),
       sql`${salaryAdvances.reason} like ${`${DISTRIBUTOR_SALARY_REASON_PREFIX}%`}`,
     ));
+  const advances = await executor.query.salaryAdvances.findMany({
+    where: eq(salaryAdvances.employeeId, slip.employeeId),
+    with: {
+      installments: {
+        columns: { amount: true, installmentNo: true },
+        with: { payslip: { columns: { id: true }, with: { payroll: { columns: { month: true } } } } },
+      },
+      payslip: { columns: { id: true }, with: { payroll: { columns: { month: true } } } },
+    },
+  });
   return {
     state: slipPaymentState(slip.netSalary, active),
+    advance: advanceLeftOnSlip({
+      payrollMonth: slip.payroll.month,
+      slipCreatedAt: slip.createdAt,
+      advances: advances.map((row) => ({
+        amount: row.amount,
+        status: row.status,
+        installmentMonths: row.installmentMonths,
+        installmentAmount: row.installmentAmount,
+        givenAt: row.paidAt ?? row.createdAt,
+        cuts: row.installments.map((cut) => ({ payrollMonth: cut.payslip.payroll.month, amount: cut.amount, installmentNo: cut.installmentNo })),
+        legacyCutMonth: row.payslip?.payroll?.month ?? null,
+      })),
+    }),
     paidFrom: paidFromText(active),
     distributorPaid: new Big(distributor?.total ?? 0).toFixed(2),
     payments: rows.map((row) => ({

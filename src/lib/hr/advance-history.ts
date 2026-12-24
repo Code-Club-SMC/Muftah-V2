@@ -41,5 +41,31 @@ export function advanceBalance(input: AdvanceBalanceInput) {
   return { given, cuts, recovered: recovered.toFixed(2), left: left.toFixed(2), nextCut };
 }
 
+export type SlipAdvance = { left: string; cut: string };
+
+/**
+ * What the employee still owed once this payslip was made and what this payslip paid back, or null when there was no advance to
+ * show. Later cuts and later advances are left out, so reprinting an old payslip gives the same figure.
+ * Example: Rs 30,000 in 3 installments. October's payslip says 20,000 left, November's 10,000,
+ * December's 0, and January's shows nothing.
+ */
+export function advanceLeftOnSlip(input: {
+  payrollMonth: string;
+  slipCreatedAt: Date;
+  advances: (AdvanceBalanceInput & { givenAt: Date })[];
+}): SlipAdvance | null {
+  let left = new Big(0);
+  let cut = new Big(0);
+  for (const advance of input.advances) {
+    const all = advanceBalance(advance);
+    const cuts = all.cuts.filter((cut) => cut.payrollMonth <= input.payrollMonth);
+    if (!all.given || (!cuts.length && advance.givenAt > input.slipCreatedAt)) continue;
+    for (const row of cuts) if (row.payrollMonth === input.payrollMonth) cut = cut.plus(row.amount);
+    const owed = cuts.reduce((sum, row) => sum.minus(row.amount), new Big(advance.amount));
+    if (owed.gt(0)) left = left.plus(owed);
+  }
+  return left.gt(0) || cut.gt(0) ? { left: left.toFixed(2), cut: cut.toFixed(2) } : null;
+}
+
 // Advances made by "take back overpaid salary" rather than asked for by the employee.
 export const isOverpaidRecovery = (reason: string) => reason.startsWith(OVERPAID_RECOVERY_PREFIX);

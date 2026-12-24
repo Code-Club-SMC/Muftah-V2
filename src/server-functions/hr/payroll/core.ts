@@ -409,7 +409,7 @@ export type GeneratePayslipInput = {
   attendanceAdjustments?: AttendanceDeductionAdjustments;
   /** User-entered payslip remarks. If omitted, stored as empty string. */
   remarks?: string;
-  /** Why the bonus was paid. Stored only when a bonus amount is entered. */
+  /** The name HR gives the bonus, printed as is on the payslip. Stored only when a bonus amount is entered. */
   bonusReason?: string;
 };
 

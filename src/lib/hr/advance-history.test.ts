@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { advanceBalance, isOverpaidRecovery } from "./advance-history";
+import { advanceBalance, advanceLeftOnSlip, isOverpaidRecovery } from "./advance-history";
 import { overpaidRecoveryReason } from "./salary-payments";
 
 const base = { amount: "30000.00", status: "approved", installmentMonths: 3, installmentAmount: "10000.00", cuts: [], legacyCutMonth: null };
@@ -35,5 +35,26 @@ describe("advance balance", () => {
   it("knows an overpaid salary recovery by its reason", () => {
     expect(isOverpaidRecovery(overpaidRecoveryReason("2026-11-01"))).toBe(true);
     expect(isOverpaidRecovery("Wedding")).toBe(false);
+  });
+});
+
+describe("advance left on a payslip", () => {
+  const cuts = [cut("2026-10-01", "10000.00", 1), cut("2026-11-01", "10000.00", 2), cut("2026-12-01", "10000.00", 3)];
+  const advance = { ...base, status: "settled", cuts, givenAt: new Date("2026-10-05") };
+  const slip = (month: string, advances = [advance]) =>
+    advanceLeftOnSlip({ payrollMonth: `${month}-01`, slipCreatedAt: new Date(`${month}-26`), advances });
+
+  it("gives each month its own figure, even after later cuts", () => {
+    expect(["2026-10", "2026-11", "2026-12"].map((month) => slip(month))).toEqual([
+      { left: "20000.00", cut: "10000.00" }, { left: "10000.00", cut: "10000.00" }, { left: "0.00", cut: "10000.00" },
+    ]);
+    expect(slip("2027-01")).toBeNull();
+  });
+
+  it("adds up advances, and leaves out ones given later or never given", () => {
+    const open = { ...base, amount: "5000.00", cuts: [], givenAt: new Date("2026-11-10") };
+    expect(slip("2026-11", [advance, open])).toEqual({ left: "15000.00", cut: "10000.00" });
+    expect(slip("2026-10", [open])).toBeNull();
+    expect(slip("2026-11", [{ ...open, status: "pending" }])).toBeNull();
   });
 });
