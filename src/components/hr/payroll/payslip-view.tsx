@@ -294,7 +294,7 @@ export const PayslipView = ({
             const d = deductions[i];
             earningRows.push(
                 e
-                    ? `<td class="ecell">${escapeHtml(e.label)}</td><td class="ecell tc">${e.qty ?? ""}</td><td class="ecell tr bdr">${fmt(e.value)}</td>`
+                    ? `<td class="ecell" style="white-space:pre-line;overflow-wrap:anywhere">${escapeHtml(e.label)}</td><td class="ecell tc">${e.qty ?? ""}</td><td class="ecell tr bdr">${fmt(e.value)}</td>`
                     : `<td class="ecell"></td><td class="ecell"></td><td class="ecell bdr"></td>`
             );
             deductRows.push(
@@ -661,7 +661,7 @@ body { font-family: Arial, sans-serif; font-size:11px; color:#111; background:#f
                                 const ded = dp[i];
                                 return (
                                     <tr key={i}>
-                                        <td style={eCell}>{earning?.label ?? ""}</td>
+                                        <td style={{ ...eCell, whiteSpace: "pre-line", overflowWrap: "anywhere" }}>{earning?.label ?? ""}</td>
                                         <td style={{ ...eCell, textAlign: "center" }}>{earning?.qty ?? ""}</td>
                                         <td style={eCellR}>{earning ? fmt(earning.value) : ""}</td>
                                         <td style={dCell}>{ded?.label ?? ""}</td>

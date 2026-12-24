@@ -588,7 +588,7 @@ export const SalaryCalculatorForm = ({ employeeId, month, onSuccess, isOpen }: S
                                     )}
                                     <SummaryRow label="Incentives & TA/DA" value={calculation.incentiveAmount} highlight />
                                     <SummaryRow label="Commission" value={calculation.commissionAmount} highlight />
-                                    <SummaryRow label={formValues.bonusReason.trim() || "Bonus"} value={calculation.bonusAmount} highlight />
+                                    <SummaryRow label={formValues.bonusReason.trim() || "Extra"} value={calculation.bonusAmount} highlight />
                                     <TableRow className="bg-muted/10 font-semibold">
                                         <TableCell className="py-2.5">Total Gross Earnings</TableCell>
                                         <TableCell className="text-right py-2.5 text-emerald-700">PKR {Math.round(calculation.grossSalary).toLocaleString()}</TableCell>
@@ -1047,7 +1047,7 @@ export const SalaryCalculatorForm = ({ employeeId, month, onSuccess, isOpen }: S
                             <form.Field name="bonus">
                                 {(field) => (
                                     <Field>
-                                        <FieldLabel>Bonus Amount</FieldLabel>
+                                        <FieldLabel>Extra Amount</FieldLabel>
                                         <Input
                                             type="number"
                                             value={field.state.value}
@@ -1060,15 +1060,14 @@ export const SalaryCalculatorForm = ({ employeeId, month, onSuccess, isOpen }: S
                             <form.Field name="bonusReason">
                                 {(field) => (
                                     <Field data-invalid={bonusReasonMissing || undefined}>
-                                        <FieldLabel>Bonus Name</FieldLabel>
-                                        <Input
+                                        <FieldLabel>Extra Name</FieldLabel>
+                                        <Textarea
                                             value={field.state.value}
-                                            onChange={(e: ChangeEvent<HTMLInputElement>) => field.handleChange(e.target.value)}
-                                            placeholder="e.g. Eid Bonus"
-                                            maxLength={200}
+                                            onChange={(e) => field.handleChange(e.target.value)}
+                                            placeholder="e.g. Eid Allowance"
                                             aria-invalid={bonusReasonMissing || undefined}
                                         />
-                                        {bonusReasonMissing && <FieldError>Enter a name for this bonus.</FieldError>}
+                                        {bonusReasonMissing && <FieldError>Enter a name for this extra amount.</FieldError>}
                                     </Field>
                                 )}
                             </form.Field>
@@ -1684,10 +1683,10 @@ export const SalaryCalculatorForm = ({ employeeId, month, onSuccess, isOpen }: S
                                 { label: "Overtime Pay", val: calculation.overtimeAmount },
                                 { label: "Night Shift Allowance", val: calculation.nightShiftAllowanceAmount },
                                 { label: "Incentive / Arrears", val: calculation.incentiveAmount },
-                                { label: formValues.bonusReason.trim() || "Bonus", val: calculation.bonusAmount },
+                                { label: formValues.bonusReason.trim() || "Extra", val: calculation.bonusAmount },
                             ].filter(r => r.val > 0).map(({ label, val }) => (
-                                <div key={label} className="flex justify-between py-0.5 border-b border-dashed border-border/40">
-                                    <span className="text-muted-foreground">+ {label}</span>
+                                <div key={label} className="flex justify-between gap-4 py-0.5 border-b border-dashed border-border/40">
+                                    <span className="min-w-0 whitespace-pre-line wrap-anywhere text-muted-foreground">+ {label}</span>
                                     <span>{Math.round(val).toLocaleString()}</span>
                                 </div>
                             ))}
@@ -1841,7 +1840,7 @@ function SummaryRow({ label, value, isDeduction, highlight, tooltip }: { label: 
     if (value === 0 && !highlight) return null;
     return (
         <TableRow className="hover:bg-transparent border-0 group">
-            <TableCell className="py-2 text-muted-foreground">
+            <TableCell className="py-2 text-muted-foreground whitespace-pre-line wrap-anywhere">
                 <div className="flex items-center gap-1.5">
                     {label}
                     {tooltip && (

@@ -73,11 +73,11 @@ export const generateEmployeePayslipFn = createServerFn()
         })
         .optional(),
       remarks: z.string().optional(),
-      bonusReason: z.string().max(200).optional(),
+      bonusReason: z.string().optional(),
     })
     .refine(
       (d) => !((d.additionalAmounts?.bonusAmount ?? 0) > 0) || !!d.bonusReason?.trim(),
-      { message: "Enter a name for the bonus", path: ["bonusReason"] },
+      { message: "Enter a name for the extra amount", path: ["bonusReason"] },
     ),
   )
   .handler(async ({ data, context }) => {

@@ -25,7 +25,7 @@ export function salaryComponents(p: SalarySnapshot) {
       ["Commission", "commissionAmount"],
       ["Overtime", "overtimeAmount"],
       ["Night shift allowance", "nightShiftAllowanceAmount"],
-      ["Bonus", "bonusAmount"],
+      ["Extra", "bonusAmount"],
     ]
       .map(([label, key]) => ({ label, amount: amount(key) }))
       .filter((x) => x.amount !== 0),
