@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
+import { GroupDistributorPicker } from "@/components/sales/group-distributor-picker";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { useCreateRateGroup, useRateGroupPreview, useUpdateRateGroup } from "@/hooks/sales/use-rate-groups";
 import { useGetEntityRecipeRatesForEntity } from "@/hooks/sales/use-entity-recipe-rates";
+import { useSettled } from "@/hooks/use-settled";
 import { getRecipesFn } from "@/server-functions/sales/sales-config-fn";
 import type { NamedRateChange, RateGroup } from "@/lib/sales/rate-groups";
 
@@ -34,18 +35,6 @@ type RecipeOption = { id: string; name: string; containersPerCarton?: number | n
 
 const PRICE = /^\d+(\.\d{1,2})?$/;
 const priceOk = (value: string) => PRICE.test(value.trim());
-
-// Waits until typing stops, so the price preview is not fetched on every key.
-function useSettled<T>(value: T, ms = 400) {
-  const [settled, setSettled] = useState(value);
-  const key = JSON.stringify(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(value), ms);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, ms]);
-  return settled;
-}
 
 /** Create a group, or edit `group`. Mount it only while open, so every opening starts fresh. */
 export function RateGroupDialog(props: {
@@ -98,7 +87,6 @@ function RateGroupForm({
 }) {
   const memberIds = group?.members.map((member) => member.id) ?? [];
   const [name, setName] = useState(group?.name ?? "");
-  const [search, setSearch] = useState("");
   const [ticked, setTicked] = useState<string[]>(memberIds);
   const [prices, setPrices] = useState<PriceDraft[]>(initialRates);
   const [newRecipeId, setNewRecipeId] = useState("");
@@ -127,10 +115,6 @@ function RateGroupForm({
   const saving = create.isPending || update.isPending;
   const error = create.error ?? update.error ?? preview.error;
 
-  // A distributor can be in other groups too, as long as no two of them price the same recipe.
-  const otherGroupsOf = (id: string) =>
-    groups.filter((other) => other.id !== group?.id && other.members.some((member) => member.id === id));
-  const shown = distributors.filter((d) => d.name.toLowerCase().includes(search.trim().toLowerCase()));
   const recipeName = (id: string) => recipes.find((r) => r.id === id)?.name ?? "Recipe";
   const unitOf = (id: string) => (Number(recipes.find((r) => r.id === id)?.containersPerCarton ?? 0) > 0 ? "/carton" : "/pack");
   const unpriced = recipes.filter((r) => !prices.some((row) => row.recipeId === r.id));
@@ -176,37 +160,13 @@ function RateGroupForm({
             <Input id="rate-group-name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
           </div>
 
-          <div className="space-y-1.5">
-            <Label htmlFor="rate-group-search">Distributors</Label>
-            <Input
-              id="rate-group-search"
-              placeholder="Search distributors"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-            <div className="max-h-48 divide-y overflow-y-auto rounded-md border">
-              {shown.map((distributor) => {
-                const others = otherGroupsOf(distributor.id);
-                return (
-                  <label key={distributor.id} className="flex items-center gap-3 px-3 py-2 text-sm">
-                    <Checkbox
-                      aria-label={distributor.name}
-                      checked={ticked.includes(distributor.id)}
-                      disabled={saving}
-                      onCheckedChange={(on) => toggle(distributor.id, on === true)}
-                    />
-                    <span className="flex-1 truncate">{distributor.name}</span>
-                    {others.length > 0 && (
-                      <span className="text-xs text-muted-foreground">Also in {others.map((other) => other.name).join(", ")}</span>
-                    )}
-                  </label>
-                );
-              })}
-              {!shown.length && (
-                <p className="px-3 py-4 text-center text-sm text-muted-foreground">No distributors found.</p>
-              )}
-            </div>
-          </div>
+          <GroupDistributorPicker
+            distributors={distributors}
+            ticked={ticked}
+            otherGroups={groups.filter((other) => other.id !== group?.id)}
+            disabled={saving}
+            onToggle={toggle}
+          />
 
           <section aria-label="Group prices" className="space-y-1.5">
             <h4 className="text-sm font-medium">Group prices</h4>

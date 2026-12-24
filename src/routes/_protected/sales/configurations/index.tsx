@@ -26,7 +26,9 @@ import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
@@ -61,6 +63,12 @@ import { format } from "date-fns";
 import { Trash2, Plus, Settings, Car, Pencil, Search, Archive, History, Clock, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { DatePicker } from "@/components/custom/date-picker";
+import { DiscountGroupDialog } from "@/components/sales/discount-groups/discount-group-dialog";
+import { DiscountGroupPanel } from "@/components/sales/discount-groups/discount-group-panel";
+import { useDiscountGroups } from "@/hooks/sales/use-discount-groups";
+import { useViewerAccess } from "@/hooks/use-viewer-access";
+import { hasPermission } from "@/lib/rbac";
+import { discountGroupFor } from "@/lib/sales/discount-groups";
 import { RecipeRatesTab } from "@/components/sales/recipe-rates/recipe-rates-tab";
 import { ReturnReasonsSettings } from "@/components/sales/returns/return-reasons-settings";
 
@@ -134,7 +142,13 @@ function ConfigurationsContent() {
 
 // ── Discount Tab ──
 function DiscountTab() {
+  // "all", "group:<id>" or a distributor's id.
   const [selectedDistributorId, setSelectedDistributorId] = useState<string>("all");
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const { data: viewer } = useViewerAccess();
+  const canManageGroups = !!viewer && hasPermission(viewer.permissions, "sales.config.manage");
+  const { data: groups = [], isSuccess: groupsLoaded, error: groupsError } = useDiscountGroups();
+  const activeGroup = groups.find((group) => `group:${group.id}` === selectedDistributorId);
   const [showInactive, setShowInactive] = useState<boolean>(false);
   const [editingRule, setEditingRule] = useState<any | null>(null);
   const [historyTarget, setHistoryTarget] = useState<{
@@ -148,7 +162,7 @@ function DiscountTab() {
     const f: { customerId?: string; includeInactive?: boolean } = {
       includeInactive: showInactive,
     };
-    if (selectedDistributorId && selectedDistributorId !== "all") {
+    if (selectedDistributorId !== "all" && !selectedDistributorId.startsWith("group:")) {
       f.customerId = selectedDistributorId;
     }
     return f;
@@ -162,6 +176,8 @@ function DiscountTab() {
     queryKey: ["distributors-for-discount-filter"],
     queryFn: () => getCustomersByTypeFn({ data: { customerType: "distributor", page: 1, limit: 500 } }),
   });
+
+  const distributorOptions: { id: string; name: string }[] = (distributors?.data ?? []).map((d: any) => ({ id: d.id, name: d.name }));
 
   const handleArchive = (id: string) => {
     deleteMutation.mutate(
@@ -189,7 +205,7 @@ function DiscountTab() {
         <div>
           <h3 className="text-lg font-semibold">Distributor Discount Rules</h3>
           <p className="text-xs text-muted-foreground mt-0.5">
-            Configure free unit rules per distributor and item. Historical edits and archived rules are preserved in the timeline.
+            Configure free unit rules per distributor and item, or for a group of distributors at once. Historical edits and archived rules are preserved in the timeline.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -202,24 +218,46 @@ function DiscountTab() {
             <History className="size-3.5 mr-1.5" />
             {showInactive ? "Viewing All (Incl. Archived)" : "View Timeline & Archives"}
           </Button>
+          {canManageGroups && (
+            <Button variant="outline" size="sm" onClick={() => setCreatingGroup(true)} disabled={!groupsLoaded || !distributors}>
+              <Plus className="size-4 mr-1.5" />
+              New group
+            </Button>
+          )}
           <AddDiscountRuleDialog />
         </div>
       </div>
 
-      {/* Filter by Distributor */}
+      {/* Filter by distributor, or open a group */}
       <div className="flex items-center gap-3">
         <div className="w-64">
           <Select value={selectedDistributorId} onValueChange={setSelectedDistributorId}>
-            <SelectTrigger className="h-8 text-xs">
+            <SelectTrigger className="h-8 text-xs" aria-label="Distributor or group">
               <SelectValue placeholder="All Distributors" />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All Distributors</SelectItem>
-              {distributors?.data?.map((d: any) => (
-                <SelectItem key={d.id} value={d.id}>
-                  {d.name}
-                </SelectItem>
-              ))}
+              {groups.length > 0 && (
+                <SelectGroup>
+                  <SelectLabel>Groups</SelectLabel>
+                  {groups.map((group) => (
+                    <SelectItem key={group.id} value={`group:${group.id}`}>
+                      {group.name} ({group.members.length})
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              )}
+              <SelectGroup>
+                <SelectLabel>Distributors</SelectLabel>
+                {distributorOptions.map((d) => {
+                  const inGroups = groups.filter((group) => group.members.some((member) => member.id === d.id));
+                  return (
+                    <SelectItem key={d.id} value={d.id}>
+                      {d.name}{inGroups.length ? ` · ${inGroups.map((group) => group.name).join(", ")}` : ""}
+                    </SelectItem>
+                  );
+                })}
+              </SelectGroup>
             </SelectContent>
           </Select>
         </div>
@@ -230,7 +268,35 @@ function DiscountTab() {
         )}
       </div>
 
-      <div className="rounded-xl border border-border/60 bg-card overflow-hidden">
+      {groupsError && (
+        <p role="alert" className="text-sm text-destructive">Could not load discount groups. {groupsError.message}</p>
+      )}
+
+      {creatingGroup && (
+        <DiscountGroupDialog
+          group={null}
+          groups={groups}
+          distributors={distributorOptions}
+          onClose={() => setCreatingGroup(false)}
+          onSaved={(id) => {
+            setCreatingGroup(false);
+            setSelectedDistributorId(`group:${id}`);
+          }}
+        />
+      )}
+
+      {activeGroup && (
+        <DiscountGroupPanel
+          key={activeGroup.id}
+          group={activeGroup}
+          groups={groups}
+          distributors={distributorOptions}
+          canManage={canManageGroups && !!distributors}
+          onDeleted={() => setSelectedDistributorId("all")}
+        />
+      )}
+
+      {!activeGroup && <div className="rounded-xl border border-border/60 bg-card overflow-hidden">
         <Table>
           <TableHeader>
             <TableRow>
@@ -261,11 +327,28 @@ function DiscountTab() {
                 const now = new Date();
                 const isExpired = r.effectiveTo && new Date(r.effectiveTo) < now;
                 const isArchived = !r.isActive;
+                // A group decides this recipe for the distributor, so it is changed on the group.
+                const sharedGroup = discountGroupFor(groups, r.customerId, r.recipeId);
 
                 return (
                   <TableRow key={r.id} className={isArchived ? "bg-muted/20 text-muted-foreground" : undefined}>
                     <TableCell className="text-sm font-medium">{r.customer?.name || "N/A"}</TableCell>
-                    <TableCell className="text-sm">{r.recipe?.name || "All Items"}</TableCell>
+                    <TableCell className="text-sm">
+                      <span className="flex items-center gap-2">
+                        {r.recipe?.name || "All Items"}
+                        {sharedGroup && r.isActive && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-5 px-1.5 text-[10px]"
+                            title={`Open the group ${sharedGroup.name}`}
+                            onClick={() => setSelectedDistributorId(`group:${sharedGroup.id}`)}
+                          >
+                            {sharedGroup.name}
+                          </Button>
+                        )}
+                      </span>
+                    </TableCell>
                     <TableCell className="text-sm text-right tabular-nums font-semibold">{r.quantityThreshold} {ruleUnitLabel(r.recipe)}</TableCell>
                     <TableCell className="text-sm text-right tabular-nums text-emerald-600 font-semibold">{r.freeUnits} {ruleUnitLabel(r.recipe)}</TableCell>
                     <TableCell>
@@ -308,7 +391,7 @@ function DiscountTab() {
                         >
                           <History className="size-3.5" />
                         </Button>
-                        <Button
+                        {!sharedGroup && <Button
                           variant="ghost"
                           size="icon"
                           className="size-7"
@@ -316,8 +399,8 @@ function DiscountTab() {
                           onClick={() => setEditingRule(r)}
                         >
                           <Pencil className="size-3.5" />
-                        </Button>
-                        {r.isActive ? (
+                        </Button>}
+                        {sharedGroup ? null : r.isActive ? (
                           <Button
                             variant="ghost"
                             size="icon"
@@ -348,7 +431,7 @@ function DiscountTab() {
             )}
           </TableBody>
         </Table>
-      </div>
+      </div>}
 
       {editingRule && (
         <EditDiscountRuleDialog

@@ -3,6 +3,7 @@ import { and, eq, isNotNull } from "drizzle-orm";
 import { db } from "@/db";
 import { recipes } from "@/db/schemas/inventory-schema";
 import { discountRules, entityRecipeRates, recipePrices } from "@/db/schemas/sales-erp-schema";
+import { distributorDiscountGroupRules } from "@/db/schemas/sales-schema";
 import { requireManufacturingManageMiddleware } from "@/lib/middlewares";
 import { updateRecipeSchema } from "@/lib/validators/validators";
 import { createPackagingFormat } from "./create-packaging-format-core.server";
@@ -55,6 +56,15 @@ export const replaceRecipeFn = createServerFn({ method: "POST" })
             ...rule,
             recipeId: created.id,
           })),
+        );
+      }
+      const groupRules = await tx
+        .select()
+        .from(distributorDiscountGroupRules)
+        .where(eq(distributorDiscountGroupRules.recipeId, id));
+      if (groupRules.length) {
+        await tx.insert(distributorDiscountGroupRules).values(
+          groupRules.map(({ createdAt: _createdAt, ...rule }) => ({ ...rule, recipeId: created.id })),
         );
       }
 

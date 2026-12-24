@@ -149,6 +149,66 @@ export const distributorRateGroupMembers = pgTable(
   ],
 );
 
+// --- DISTRIBUTOR DISCOUNT GROUPS (members share one list of free-carton rules) ---
+// Separate from rate groups, so joining one for discounts never changes prices.
+// The group's rules are copied onto each member's own discount_rules, which invoices read.
+export const distributorDiscountGroups = pgTable(
+  "distributor_discount_groups",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    name: text("name").notNull(),
+    updatedById: text("updated_by_id").references(() => user.id),
+    ...timestamps,
+  },
+  (table) => [
+    uniqueIndex("distributor_discount_groups_name_unique").on(
+      sql`lower(${table.name})`,
+    ),
+  ],
+);
+
+// A distributor can be in several groups, as long as no two of them have rules for the same recipe.
+export const distributorDiscountGroupMembers = pgTable(
+  "distributor_discount_group_members",
+  {
+    groupId: text("group_id")
+      .notNull()
+      .references(() => distributorDiscountGroups.id, { onDelete: "cascade" }),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.groupId, table.customerId] }),
+    index("distributor_discount_group_members_customer_idx").on(table.customerId),
+  ],
+);
+
+// "Buy quantity_threshold, get free_units free". A recipe can have several steps (10 get 1, 50 get 7).
+export const distributorDiscountGroupRules = pgTable(
+  "distributor_discount_group_rules",
+  {
+    groupId: text("group_id")
+      .notNull()
+      .references(() => distributorDiscountGroups.id, { onDelete: "cascade" }),
+    recipeId: text("recipe_id")
+      .notNull()
+      .references(() => recipes.id, { onDelete: "cascade" }),
+    quantityThreshold: integer("quantity_threshold").notNull(),
+    freeUnits: integer("free_units").notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      name: "distributor_discount_group_rules_pk",
+      columns: [table.groupId, table.recipeId, table.quantityThreshold],
+    }),
+  ],
+);
+
 // --- INVOICES ---
 export const invoices = pgTable(
   "invoices",

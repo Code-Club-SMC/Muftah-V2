@@ -53,7 +53,7 @@ const lockMembers = (tx: Tx, groupId: string) =>
     .orderBy(asc(customers.id))
     .for("update");
 
-const lockCustomers = (tx: Tx, ids: string[]) =>
+export const lockCustomers = (tx: Tx, ids: string[]) =>
   tx
     .select({
       id: customers.id,

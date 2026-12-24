@@ -96,6 +96,7 @@ export const {
 export const {
   customers,
   distributorRateGroups,
+  distributorDiscountGroups,
   invoices,
   invoiceItems,
   invoiceNumberCounters,

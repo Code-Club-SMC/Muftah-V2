@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { db } from "@/db";
-import { customers, distributorRateGroupMembers, invoices, invoiceItems } from "@/db/schemas/sales-schema";
+import { customers, distributorDiscountGroupMembers, distributorRateGroupMembers, invoices, invoiceItems } from "@/db/schemas/sales-schema";
 import { requireSalesViewMiddleware, requireSalesManageMiddleware } from "@/lib/middlewares";
 import { z } from "zod";
 import { count, like, or, SQL, sql, eq, gt, lt, and, sum as drizzleSum, desc as drizzleDesc, asc as drizzleAsc, gte, lte, isNotNull } from "drizzle-orm";
@@ -430,6 +430,7 @@ export const updateCustomerFn = createServerFn()
     }
     if (updates.customerType !== undefined && leavesRateGroups(updates.customerType)) {
       await db.delete(distributorRateGroupMembers).where(eq(distributorRateGroupMembers.customerId, id));
+      await db.delete(distributorDiscountGroupMembers).where(eq(distributorDiscountGroupMembers.customerId, id));
     }
 
     return updated;

@@ -90,7 +90,7 @@ export function sameChanges(a: RateChange[], b: RateChange[]): boolean {
   return keys(a) === keys(b);
 }
 
-/** Only distributors can be in a rate group, so any other type leaves every group. */
+/** Only distributors can be in a rate or discount group, so any other type leaves every group. */
 export const leavesRateGroups = (customerType: string) => customerType !== "distributor";
 
 export type PricedGroup = { id: string; name: string; rates: RateLine[] };

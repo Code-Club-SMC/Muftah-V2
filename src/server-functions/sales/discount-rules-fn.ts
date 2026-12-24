@@ -9,6 +9,7 @@ import { discountRules } from "@/db/schemas/sales-erp-schema";
 import { customers } from "@/db/schemas/sales-schema";
 import { recipes } from "@/db/schemas/inventory-schema";
 import { requireSalesViewMiddleware, requireSalesManageMiddleware } from "@/lib/middlewares";
+import { assertOwnDiscountRule } from "@/lib/sales/discount-groups.server";
 import { getApplicableDistributorFreeCartons } from "@/lib/sales/distributor-discount-rules";
 import { z } from "zod";
 import { eq, and, gte, lte, desc, or, isNull } from "drizzle-orm";
@@ -29,18 +30,19 @@ export const createDiscountRuleFn = createServerFn()
       effectiveTo: z.string().optional(),
     }).parse(input),
   )
-  .handler(async ({ data }) => {
-    const customer = await db.query.customers.findFirst({
+  .handler(({ data }) => db.transaction(async (tx) => {
+    const customer = await tx.query.customers.findFirst({
       where: eq(customers.id, data.customerId),
     });
     if (!customer) throw new Error("Distributor not found");
 
-    const recipe = await db.query.recipes.findFirst({
+    const recipe = await tx.query.recipes.findFirst({
       where: eq(recipes.id, data.recipeId),
     });
     if (!recipe) throw new Error("Recipe not found");
+    await assertOwnDiscountRule(tx, data.customerId, data.recipeId);
 
-    const [newRule] = await db
+    const [newRule] = await tx
       .insert(discountRules)
       .values({
         customerId: data.customerId,
@@ -57,7 +59,7 @@ export const createDiscountRuleFn = createServerFn()
       .returning();
 
     return newRule;
-  });
+  }));
 
 // ═══════════════════════════════════════════════════════════════════════════
 // UPDATE DISCOUNT RULE (Archives previous version on logic edits to keep timeline)
@@ -77,11 +79,13 @@ export const updateDiscountRuleFn = createServerFn()
       archivePreviousVersion: z.boolean().default(true),
     }).parse(input),
   )
-  .handler(async ({ data }) => {
-    const existing = await db.query.discountRules.findFirst({
+  .handler(({ data }) => db.transaction(async (tx) => {
+    const existing = await tx.query.discountRules.findFirst({
       where: eq(discountRules.id, data.id),
     });
     if (!existing) throw new Error("Discount rule not found");
+    await assertOwnDiscountRule(tx, existing.customerId, existing.recipeId);
+    await assertOwnDiscountRule(tx, data.customerId ?? existing.customerId, data.recipeId ?? existing.recipeId);
 
     // Check if key rule logic parameters changed (threshold, free units, recipe, customer)
     const isLogicChange =
@@ -93,7 +97,7 @@ export const updateDiscountRuleFn = createServerFn()
     if (data.archivePreviousVersion && isLogicChange && existing.isActive) {
       // Timeline preservation: soft-delete/archive the previous version & create a new active rule version
       const now = new Date();
-      await db
+      await tx
         .update(discountRules)
         .set({
           isActive: false,
@@ -102,7 +106,7 @@ export const updateDiscountRuleFn = createServerFn()
         })
         .where(eq(discountRules.id, data.id));
 
-      const [newVersion] = await db
+      const [newVersion] = await tx
         .insert(discountRules)
         .values({
           customerId: data.customerId ?? existing.customerId,
@@ -132,14 +136,14 @@ export const updateDiscountRuleFn = createServerFn()
     if (data.isActive !== undefined) updateData.isActive = data.isActive;
     updateData.updatedAt = new Date();
 
-    const [updated] = await db
+    const [updated] = await tx
       .update(discountRules)
       .set(updateData)
       .where(eq(discountRules.id, data.id))
       .returning();
 
     return updated;
-  });
+  }));
 
 // ═══════════════════════════════════════════════════════════════════════════
 // GET DISCOUNT RULE HISTORY (Timeline of all versions for customer + recipe)
@@ -174,13 +178,14 @@ export const getDiscountRuleHistoryFn = createServerFn()
 export const deleteDiscountRuleFn = createServerFn()
   .middleware([requireSalesManageMiddleware])
   .inputValidator((input: any) => z.object({ id: z.string() }).parse(input))
-  .handler(async ({ data }) => {
-    const existing = await db.query.discountRules.findFirst({
+  .handler(({ data }) => db.transaction(async (tx) => {
+    const existing = await tx.query.discountRules.findFirst({
       where: eq(discountRules.id, data.id),
     });
     if (!existing) throw new Error("Discount rule not found");
+    await assertOwnDiscountRule(tx, existing.customerId, existing.recipeId);
 
-    const [archived] = await db
+    const [archived] = await tx
       .update(discountRules)
       .set({
         isActive: false,
@@ -191,7 +196,7 @@ export const deleteDiscountRuleFn = createServerFn()
       .returning();
 
     return { success: true, archived };
-  });
+  }));
 
 // ═══════════════════════════════════════════════════════════════════════════
 // GET DISCOUNT RULES

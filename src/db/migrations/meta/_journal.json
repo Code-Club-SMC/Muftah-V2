@@ -337,6 +337,13 @@
       "when": 1798028113649,
       "tag": "0047_chemical_trish_tilby",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1798095519953,
+      "tag": "0048_dark_jack_flag",
+      "breakpoints": true
     }
   ]
 }

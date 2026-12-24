@@ -46,6 +46,14 @@ vi.mock("@/hooks/sales/use-discount-rules", () => ({
   useGetDiscountRuleHistory: () => ({ data: [], isLoading: false }),
 }));
 
+vi.mock("@/hooks/sales/use-discount-groups", () => ({
+  useDiscountGroups: () => ({ data: [], isSuccess: true, error: null }),
+  useDiscountGroupPreview: () => ({ data: [], isSuccess: true, isFetching: false, error: null }),
+  useCreateDiscountGroup: () => ({ mutateAsync: vi.fn(), isPending: false, error: null }),
+  useUpdateDiscountGroup: () => ({ mutateAsync: vi.fn(), isPending: false, error: null }),
+  useDeleteDiscountGroup: () => ({ mutateAsync: vi.fn(), isPending: false }),
+}));
+
 vi.mock("@/hooks/sales/use-order-booker-commission", () => ({
   useGetCommissionTiers: () => ({ data: [], isLoading: false }),
   useCreateCommissionTier: () => ({ mutate: vi.fn(), isPending: false }),
