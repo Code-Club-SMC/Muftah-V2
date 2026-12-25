@@ -149,6 +149,7 @@ export function buildOfflinePrintData(
       kind: "distributor",
       data: {
         companyName: "IIPL",
+        companyNtn: pack.companyNtn,
         docType: "Sales Estimate",
         party: {
           name: customer.name,
@@ -194,6 +195,7 @@ export function buildOfflinePrintData(
   return {
     kind: "general",
     data: {
+      companyNtn: pack.companyNtn,
       invoiceNo: entry.invoiceNumber,
       date: longDate(entry.saleDate),
       customer: {

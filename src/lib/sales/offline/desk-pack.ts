@@ -59,6 +59,8 @@ export type OfflineDeskPack = {
   operatorName: string;
   issuedAt: string;
   invoiceCapacity: number;
+  /** Printed on invoices. Missing on packs saved before it existed. */
+  companyNtn?: string | null;
   reference: OfflineDeskReference;
   /** Only slots the server has not used yet. */
   slots: OfflineDeskSlot[];

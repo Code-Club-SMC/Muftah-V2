@@ -18,6 +18,8 @@ export type RetailerInvoiceItem = {
 };
 
 export type RetailerInvoiceData = {
+    /** The company's own tax number, printed under its phone number when set. */
+    companyNtn?: string | null;
     invoiceNo: number | string;
     /** Display date string, e.g. "4/11/2026" */
     date: string;
@@ -223,6 +225,7 @@ td{padding:3px 6px;font-size:11px;border:1px solid #ccc;vertical-align:middle;}
         <div class="co-name">MUFTAH CHEMICAL PVT LTD</div>
         <div class="co-sub">Dagi Jadeed, Nowshera, KPK, Pakistan</div>
         <div class="co-sub">Phone: +92 300 9040816, Email: swash.detergents@gmail.com</div>
+        ${invoice.companyNtn ? `<div class="co-sub">NTN: ${invoice.companyNtn}</div>` : ""}
       </div>
     </div>
   </div>
@@ -366,6 +369,9 @@ td{padding:3px 6px;font-size:11px;border:1px solid #ccc;vertical-align:middle;}
                             <div style={{ fontSize: 10, color: "#222" }}>
                                 Phone: +92 300 9040816, Email: swash.detergents@gmail.com
                             </div>
+                            {invoice.companyNtn && (
+                                <div style={{ fontSize: 10, color: "#222" }}>NTN: {invoice.companyNtn}</div>
+                            )}
                         </div>
                     </div>
                 </div>

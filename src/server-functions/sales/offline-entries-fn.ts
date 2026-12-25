@@ -13,6 +13,7 @@ import type {
   OfflineSalesReferenceSnapshot,
   OfflineSalesUploadResult,
 } from "@/lib/sales/offline/contracts";
+import { loadCompanyNtn } from "@/lib/sales/company-ntn.server";
 import { type OfflineDeskPack, toDeskReference } from "@/lib/sales/offline/desk-pack";
 import { buildParsedWorkbookFromEntries } from "@/lib/sales/offline/entry-processor.server";
 import { offlineEntriesSchema } from "@/lib/sales/offline/entry-schema";
@@ -89,6 +90,7 @@ export const getOfflineSalesPackFn = createServerFn({ method: "POST" })
       operatorName: context.session.user.name,
       issuedAt: workbook.issuedAt.toISOString(),
       invoiceCapacity: workbook.invoiceCapacity,
+      companyNtn: await loadCompanyNtn(),
       reference: toDeskReference(snapshot),
       slots,
     };

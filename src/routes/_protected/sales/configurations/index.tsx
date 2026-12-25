@@ -70,6 +70,7 @@ import { useViewerAccess } from "@/hooks/use-viewer-access";
 import { hasPermission } from "@/lib/rbac";
 import { discountGroupFor } from "@/lib/sales/discount-groups";
 import { RecipeRatesTab } from "@/components/sales/recipe-rates/recipe-rates-tab";
+import { CompanyDetailsSettings } from "@/components/sales/company-details-settings";
 import { ReturnReasonsSettings } from "@/components/sales/returns/return-reasons-settings";
 
 const PKR = (v: number) =>
@@ -95,7 +96,7 @@ function SalesConfigurationsPage() {
       <div>
         <h2 className="text-3xl font-bold tracking-tight">Sales Configurations</h2>
         <p className="text-muted-foreground mt-1">
-          Manage discount rules, TADA rates, and commission tiers.
+          Manage discount rules, TADA rates, commission tiers, and company details.
         </p>
       </div>
       <Separator />
@@ -115,6 +116,7 @@ function ConfigurationsContent() {
         <TabsTrigger value="commissions">Commission Tiers</TabsTrigger>
         <TabsTrigger value="rates">Recipe Rates</TabsTrigger>
         <TabsTrigger value="return-reasons">Return Reasons</TabsTrigger>
+        <TabsTrigger value="company">Company Details</TabsTrigger>
       </TabsList>
 
       <TabsContent value="discount">
@@ -135,6 +137,10 @@ function ConfigurationsContent() {
 
       <TabsContent value="return-reasons">
         <ReturnReasonsSettings />
+      </TabsContent>
+
+      <TabsContent value="company">
+        <CompanyDetailsSettings />
       </TabsContent>
     </Tabs>
   );

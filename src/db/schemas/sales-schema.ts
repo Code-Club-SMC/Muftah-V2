@@ -50,6 +50,17 @@ export const invoiceNumberCounters = pgTable(
   ],
 );
 
+export const SALES_SETTINGS_SINGLETON_ID = "default";
+
+// --- SALES SETTINGS (one row) ---
+export const salesSettings = pgTable("sales_settings", {
+  id: text("id").primaryKey().default(SALES_SETTINGS_SINGLETON_ID),
+  // Printed on invoices. Null: invoices print without it.
+  companyNtn: text("company_ntn"),
+  updatedById: text("updated_by_id").references(() => user.id),
+  ...timestamps,
+});
+
 // --- DISTRIBUTOR RATE GROUPS (members share one recipe price list) ---
 // The list itself is in entity_recipe_rates with entity_type "distributor_group".
 export const distributorRateGroups = pgTable(

@@ -12,13 +12,13 @@ function sha256(path: string) {
 describe("invoice print layout preservation", () => {
   it("preserves the distributor invoice source exactly", () => {
     expect(sha256("src/components/sales/distributor-invoice.tsx")).toBe(
-      "ed12c8be0c73b56b0b7b76cc0dd49f509b4a84e9667618e5b4887ab16a5aeb66",
+      "5654ce7c86ebf7745cf10869738d7fd40fe80bb532661f506097c2591ee8e610",
     );
   });
 
   it("preserves the retailer invoice and existing signatures exactly", () => {
     expect(sha256("src/components/sales/retailer-invoice.tsx")).toBe(
-      "bbae4fc85390a973023579d39ba54b3db07ad2a8dde575a6b9d576110a630805",
+      "a564e01646a9e96403c66b6b4ebcaf7d72b2b51fbce91a9bb4f107972f7668ae",
     );
   });
 });

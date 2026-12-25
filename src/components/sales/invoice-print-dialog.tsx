@@ -69,19 +69,20 @@ const InvoicePrintContent = ({
     staleTime: 1000 * 60,
   });
   const invoice = invoiceEnvelope?.invoice ?? null;
+  const companyNtn = invoiceEnvelope?.companyNtn ?? null;
 
   const isDistributor = invoice?.customer?.customerType === "distributor";
 
   // Memoise transformed data
   const distributorData = useMemo<DistributorInvoiceData | null>(() => {
     if (!invoice) return null;
-    return buildDistributorData(invoice);
-  }, [invoice]);
+    return { ...buildDistributorData(invoice), companyNtn };
+  }, [invoice, companyNtn]);
 
   const retailerData = useMemo<RetailerInvoiceData | null>(() => {
     if (!invoice) return null;
-    return buildRetailerData(invoice);
-  }, [invoice]);
+    return { ...buildRetailerData(invoice), companyNtn };
+  }, [invoice, companyNtn]);
 
   // Printing logic is now handled internally by RetailerInvoiceView / DistributorInvoiceView
   // which construct exact HTML styling for perfect printing.

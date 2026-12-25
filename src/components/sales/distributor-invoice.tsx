@@ -22,6 +22,8 @@ export type DistributorInvoiceItem = {
 
 export type DistributorInvoiceData = {
     companyName: string;
+    /** The company's own tax number, printed under its phone number when set. */
+    companyNtn?: string | null;
     docType: string;
     party: {
         name: string;
@@ -228,6 +230,7 @@ td{padding:3px 6px;font-size:11px;border:1px solid #ccc;vertical-align:middle;}
         <div class="co-name">${COMPANY_NAME}</div>
         <div class="co-sub">${COMPANY_ADDRESS}</div>
         <div class="co-sub">${COMPANY_CONTACT}</div>
+        ${invoice.companyNtn ? `<div class="co-sub">NTN: ${invoice.companyNtn}</div>` : ""}
       </div>
     </div>
     <div class="doc-type">${invoice.docType}</div>
@@ -351,6 +354,9 @@ td{padding:3px 6px;font-size:11px;border:1px solid #ccc;vertical-align:middle;}
                             <div style={{ fontSize: 22, fontWeight: 900, letterSpacing: 0.5 }}>{COMPANY_NAME}</div>
                             <div style={{ fontSize: 10, color: "#222", marginTop: 2 }}>{COMPANY_ADDRESS}</div>
                             <div style={{ fontSize: 10, color: "#222" }}>{COMPANY_CONTACT}</div>
+                            {invoice.companyNtn && (
+                                <div style={{ fontSize: 10, color: "#222" }}>NTN: {invoice.companyNtn}</div>
+                            )}
                         </div>
                     </div>
                     <div style={{ fontSize: 15, fontWeight: 800 }}>{invoice.docType}</div>

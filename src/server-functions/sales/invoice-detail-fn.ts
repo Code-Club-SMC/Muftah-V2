@@ -26,6 +26,7 @@ export const getInvoiceDetailFn = createServerFn()
   )
   .handler(async ({ data }): Promise<any> => {
     const { db } = await import("@/db");
+    const { loadCompanyNtn } = await import("@/lib/sales/company-ntn.server");
     const invoice = await db.query.invoices.findFirst({
       where: eq(invoices.id, data.invoiceId),
       with: {
@@ -46,7 +47,7 @@ export const getInvoiceDetailFn = createServerFn()
 
     if (!invoice) throw new Error("Invoice not found");
 
-    const [paymentsList, slip, returns, timeline] = await Promise.all([
+    const [paymentsList, slip, returns, timeline, companyNtn] = await Promise.all([
       db.query.payments.findMany({
         where: eq(payments.invoiceId, data.invoiceId),
         orderBy: [desc(payments.paymentDate)],
@@ -92,6 +93,7 @@ export const getInvoiceDetailFn = createServerFn()
         orderBy: [desc(invoiceTimelineEvents.eventDate), desc(invoiceTimelineEvents.createdAt)],
         with: { actor: { columns: { id: true, name: true } } },
       }),
+      loadCompanyNtn(),
     ]);
 
     return serializeForServer({
@@ -100,5 +102,6 @@ export const getInvoiceDetailFn = createServerFn()
       slip,
       returns,
       timeline,
+      companyNtn,
     });
   });
