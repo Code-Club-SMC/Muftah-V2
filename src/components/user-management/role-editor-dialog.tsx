@@ -1,18 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
-import { Blocks, Layers2, Radar, Eye, Edit2, Activity, ShieldCheck, FileCheck, PowerOff, ShieldAlert, FolderKey } from "lucide-react";
+import { Blocks, Search, Layers2, Radar, Eye, Edit2, Activity, ShieldCheck, FileCheck, PowerOff, ShieldAlert, FolderKey } from "lucide-react";
 import { ResponsiveDialog } from "@/components/custom/responsive-dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { LandingPathPicker } from "./landing-path-picker";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { useUsers } from "@/hooks/use-users";
@@ -62,15 +56,25 @@ export function RoleEditorDialog({
         : [],
   }));
 
+  const [permissionSearch, setPermissionSearch] = useState("");
   const groupedPermissions = useMemo(() => {
+    const terms = permissionSearch.toLowerCase().split(/\s+/).filter(Boolean);
     return permissions.reduce<Record<string, PermissionDefinition[]>>((acc, permission) => {
+      const haystack = [
+        permission.label,
+        permission.key,
+        permission.description,
+        MODULE_LABELS[permission.moduleKey] ?? permission.moduleKey,
+      ].join(" ").toLowerCase();
+      if (!terms.every((term) => haystack.includes(term))) return acc;
       acc[permission.moduleKey] = acc[permission.moduleKey] ?? [];
       acc[permission.moduleKey].push(permission);
       return acc;
     }, {});
-  }, [permissions]);
+  }, [permissions, permissionSearch]);
 
   const resetForm = () => {
+    setPermissionSearch("");
     setFormState({
       name: dialogState?.mode === "edit" ? dialogState.role.name : "",
       slug: dialogState?.mode === "edit" ? dialogState.role.slug : "",
@@ -208,26 +212,17 @@ export function RoleEditorDialog({
                 <span className="text-[11px] font-bold uppercase text-muted-foreground flex gap-1 items-center">
                   Default Landing Page <span className="text-destructive text-sm">*</span>
                 </span>
-                <Select
+                <LandingPathPicker
                   value={formState.defaultLandingPath}
-                  onValueChange={(value) =>
+                  options={landingPathOptions}
+                  permissionKeys={isSuperAdmin ? ["*"] : formState.permissionKeys}
+                  onChange={(value) =>
                     setFormState((current) => ({
                       ...current,
                       defaultLandingPath: value,
                     }))
                   }
-                >
-                  <SelectTrigger className="h-11 w-full rounded-none border-border/60 bg-background/80 px-4">
-                    <SelectValue placeholder="Choose a landing page" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {landingPathOptions.map((path) => (
-                      <SelectItem key={path} value={path}>
-                        {path}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                />
               </label>
 
               <div className="rounded-none border border-border/60 bg-linear-to-br from-primary/10 via-background to-background p-5">
@@ -270,6 +265,22 @@ export function RoleEditorDialog({
                     </Badge>
                   )}
                 </div>
+
+                <div className="relative mb-4">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={permissionSearch}
+                    onChange={(event) => setPermissionSearch(event.target.value)}
+                    placeholder="Search permissions by name, key or module…"
+                    className="h-10 rounded-none border-border/60 bg-background/80 pl-9"
+                  />
+                </div>
+
+                {Object.keys(groupedPermissions).length === 0 && (
+                  <p className="border border-dashed border-border/60 px-4 py-8 text-center text-sm text-muted-foreground">
+                    No permissions match "{permissionSearch}".
+                  </p>
+                )}
 
                 <div className="space-y-4">
                   {Object.entries(groupedPermissions).map(([moduleKey, modulePermissions]) => {

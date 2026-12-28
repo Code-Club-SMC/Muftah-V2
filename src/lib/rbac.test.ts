@@ -6,6 +6,7 @@ import {
   canAccessPath,
   getFirstAccessiblePath,
 } from "./rbac";
+import { navigations, type NavigationItem } from "./constants";
 
 describe("rbac route rules", () => {
   it("allows assigned-work readers and run managers into the current operator consoles", () => {
@@ -23,6 +24,19 @@ describe("rbac route rules", () => {
     expect(canAccessPath("/sales/recovery", ["sales.recovery.view"])).toBe(true);
     expect(canAccessPath("/sales/people", ["sales.view"])).toBe(false);
     expect(canAccessPath("/sales/people", ["sales.people.view"])).toBe(true);
+  });
+
+  it("offers every sidebar page as a landing path", () => {
+    const urls = (items: NavigationItem[]): string[] =>
+      items.flatMap((item) => [item.url, ...urls(item.items ?? [])]);
+    const missing = urls(navigations).filter(
+      (url) =>
+        // Group headers without their own page, and the unused order booker portal pages.
+        !["/manufacturing", "/inventory", "/finance", "/hr"].includes(url) &&
+        !url.startsWith("/order-booker/") &&
+        !(LANDING_PATH_OPTIONS as readonly string[]).includes(url),
+    );
+    expect(missing).toEqual([]);
   });
 
   it("surfaces order booker as a first-class landing path", () => {

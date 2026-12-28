@@ -205,6 +205,11 @@ export const navigations: NavigationItem[] = [
         icon: ExpensesIcon,
       },
       {
+        title: "Expense Approvals",
+        url: "/finance/expense-approvals",
+        icon: ExpensesIcon,
+      },
+      {
         title: "By-Products",
         url: "/finance/by-products",
         icon: ExpensesIcon,
@@ -215,7 +220,7 @@ export const navigations: NavigationItem[] = [
         icon: LedgerIcon,
       },
       {
-        title: "Payment Verification",
+        title: "Income Approvals",
         url: "/finance/payment-verification",
         icon: LedgerIcon,
       },
