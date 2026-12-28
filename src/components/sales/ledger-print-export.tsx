@@ -6,6 +6,7 @@
 
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
+import { ledgerPaymentMethodLabel } from "@/lib/sales/ledger-payment-label";
 import {
   Tooltip,
   TooltipContent,
@@ -146,16 +147,11 @@ export function LedgerPrintExport({
           totalCredit += creditAmount;
 
           const digitalMatch = pay?.notes?.match(/^\[(.*?)\]/);
-          const provider = digitalMatch ? digitalMatch[1] : null;
           const displayNotes = (digitalMatch && pay?.notes)
             ? pay.notes.slice(digitalMatch[0].length).trim().replace(/^[·•-]\s*/, "")
             : pay?.notes;
 
-          const methodLabel = provider
-            ? provider
-            : pay
-              ? pay.method.replaceAll("_", " ")
-              : "";
+          const methodLabel = pay ? ledgerPaymentMethodLabel(pay) : "";
 
           const titleDesc = isInvoice
             ? `Sales Invoice #${entry.invoiceNumber}`
@@ -412,15 +408,10 @@ export function LedgerPrintExport({
               ? (entry.creditNoteNumber ? `REF-${entry.creditNoteNumber}` : `REF-${entry.id.slice(-6).toUpperCase()}`)
               : (pay?.reference || pay?.chequeNumber || (pay ? `REC-${pay.id.slice(-6).toUpperCase()}` : "—"));
         const digitalMatch = pay?.notes?.match(/^\[(.*?)\]/);
-        const provider = digitalMatch ? digitalMatch[1] : null;
         const displayNotes = (digitalMatch && pay?.notes)
           ? pay.notes.slice(digitalMatch[0].length).trim().replace(/^[·•-]\s*/, "")
           : pay?.notes;
-        const methodLabel = provider
-          ? provider
-          : pay
-            ? pay.method.replaceAll("_", " ")
-            : "";
+        const methodLabel = pay ? ledgerPaymentMethodLabel(pay) : "";
 
         const desc = isInvoice
           ? `Sales Invoice #${entry.invoiceNumber} (Paid Amount: ${fmtPKR(entry.paidAmount)}, Returned Amount: ${fmtPKR(entry.returnedAmount)}, Outstanding Amount: ${fmtPKR(entry.outstandingAmount)})`

@@ -55,6 +55,8 @@ export interface LedgerPaymentEntry {
   method: string;
   /** Set on expense offsets; "transport" marks distributor freight. */
   expenseType?: string | null;
+  /** Salesman whose salary the distributor paid, on a salesman_salary offset. */
+  expenseEmployeeName?: string | null;
   isStoreCreditApplied?: boolean;
   amount: number;
   notes: string | null;

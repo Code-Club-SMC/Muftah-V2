@@ -23,6 +23,7 @@ import {
   slipRecords,
 } from "@/db/schemas/sales-erp-schema";
 import { customers, invoices } from "@/db/schemas/sales-schema";
+import { employees } from "@/db/schemas/hr-schema";
 import type {
   DistributorLedgerResponse,
   LedgerEntry,
@@ -377,6 +378,18 @@ async function buildLedger(customerIds: string[], query: LedgerQuery) {
   const customerNames = new Map(
     linkedCustomers.map((customer) => [customer.id, customer.name]),
   );
+  const salaryEmployeeIds = [
+    ...new Set(paymentRows.flatMap((payment) => (payment.expenseEmployeeId ? [payment.expenseEmployeeId] : []))),
+  ];
+  const salaryEmployees = salaryEmployeeIds.length
+    ? await db
+        .select({ id: employees.id, firstName: employees.firstName, lastName: employees.lastName })
+        .from(employees)
+        .where(inArray(employees.id, salaryEmployeeIds))
+    : [];
+  const employeeNames = new Map(
+    salaryEmployees.map((employee) => [employee.id, `${employee.firstName} ${employee.lastName}`.trim()]),
+  );
   const slips = new Map(
     slipRows.map((slip) => [slip.invoiceId, slip] as const),
   );
@@ -497,6 +510,7 @@ async function buildLedger(customerIds: string[], query: LedgerQuery) {
         reference: payment.reference ?? payment.chequeNumber,
         method: payment.method,
         expenseType: payment.expenseType ?? null,
+        expenseEmployeeName: payment.expenseEmployeeId ? employeeNames.get(payment.expenseEmployeeId) ?? null : null,
         isStoreCreditApplied: payment.method === "customer_credit",
         amount,
         notes: payment.notes,

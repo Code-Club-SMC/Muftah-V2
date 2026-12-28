@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback, useEffect } from "react";
 import { useForm, useStore } from "@tanstack/react-form";
 import type { AnyFieldApi } from "@tanstack/react-form";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { z } from "zod";
 import { format } from "date-fns";
 import { toast } from "sonner";
@@ -35,6 +35,7 @@ import {
   Navigation,
 } from "lucide-react";
 import { formatPKR } from "@/lib/currency-format";
+import { orderLineWeightKg } from "@/lib/sales/order-weight";
 import { getProductsFn } from "@/server-functions/sales/sales-config-fn";
 import { getRecipesByProductFn } from "@/server-functions/inventory/recipes/get-recipes-by-product-fn";
 import { getOrderBookerCommissionTiersFn } from "@/server-functions/sales/order-booker-commission-fn";
@@ -66,6 +67,8 @@ interface Recipe {
   name: string;
   containersPerCarton: number | null;
   estimatedCostPerContainer: string | null;
+  fillAmount: string | null;
+  fillUnit: string | null;
 }
 
 interface CommissionTier {
@@ -375,6 +378,24 @@ export function CreateOrderPadDialog({ orderBookers }: CreateOrderPadDialogProps
       obMarginAmount: obAmount,
     };
   }, [items, commissionTiers, flatCommissionRate]);
+
+  // Total product kg, as the invoice will count it. Recipe lists are the same cached queries each line uses.
+  const productIds = useMemo(
+    () => [...new Set(items.map((item) => item.productId).filter(Boolean))],
+    [items],
+  );
+  const recipeQueries = useQueries({
+    queries: productIds.map((productId) => ({
+      queryKey: ["recipesByProduct", productId],
+      queryFn: () => getRecipesByProductFn({ data: { productId } }),
+    })),
+  });
+  const totalWeightKg = items.reduce((sum, item) => {
+    const list = recipeQueries[productIds.indexOf(item.productId)]?.data as Recipe[] | undefined;
+    const recipe = list?.find((r) => r.id === item.recipeId);
+    if (!recipe) return sum;
+    return sum + orderLineWeightKg({ ...item, containersPerCarton: recipe.containersPerCarton, fillAmount: recipe.fillAmount, fillUnit: recipe.fillUnit });
+  }, 0);
 
   // Auto-populate rate from configured OB carton price when a recipe is selected
   // (unless the user has manually overridden the rate for that line).
@@ -873,6 +894,7 @@ export function CreateOrderPadDialog({ orderBookers }: CreateOrderPadDialogProps
               <SummaryRow label="Total Sale" value={totalSale} />
               <SummaryRow label="OB Commission Rate" valueText={formatRate(obMarginRate)} />
               <SummaryRow label="OB Commission Amount" value={obMarginAmount} color="emerald" />
+              <SummaryRow label="Total Weight" valueText={`${totalWeightKg.toFixed(2)} kg`} />
               <div className="col-span-2 md:col-span-1">
                 <div className="text-[10px] text-muted-foreground">Final Total</div>
                 <div className="text-lg font-black font-mono">{formatPKR(totalSale)}</div>

@@ -5,7 +5,7 @@
 
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { useState, useCallback } from "react";
-import { isFreightPayment } from "@/lib/sales/freight";
+import { ledgerPaymentMethodLabel } from "@/lib/sales/ledger-payment-label";
 import { format, startOfMonth, endOfMonth } from "date-fns";
 import { type DateRange } from "react-day-picker";
 import { useQuery } from "@tanstack/react-query";
@@ -690,15 +690,10 @@ function LedgerTableRow({
             (() => {
               if (!pay) return null;
               const digitalMatch = pay.notes?.match(/^\[(.*?)\]/);
-              const provider = digitalMatch ? digitalMatch[1] : null;
               const displayNotes = (digitalMatch && pay.notes)
                 ? pay.notes.slice(digitalMatch[0].length).trim().replace(/^[·•-]\s*/, "")
                 : pay.notes;
-              const methodLabel = provider
-                ? provider
-                : isFreightPayment(pay)
-                  ? "Transport · freight paid by distributor"
-                  : pay.method.replaceAll("_", " ");
+              const methodLabel = ledgerPaymentMethodLabel(pay);
 
               return (
                 <div className="space-y-1">
