@@ -1,8 +1,7 @@
 import { eq } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
-import { db, expenses } from "@/db";
+import { db } from "@/db";
 import { expenseCategories } from "@/db/schemas/finance-schema";
-import { OVERDRAW_CONFIRM_REQUIRED } from "@/lib/finance/expense-corrections";
 import type { ExpenseEntryDefaults } from "@/lib/types/finance-types";
 import { createExpenseFn } from "@/server-functions/finance-fn";
 import { getExpenseEntryDefaultsFn } from "@/server-functions/finance/expense-entry-defaults-fn";
@@ -19,11 +18,11 @@ vi.mock("@tanstack/react-start", () => ({ createServerFn: () => {
   };
   return builder;
 } }));
-vi.mock("@/lib/middlewares", () => ({ requireFinanceManageMiddleware: {}, requireFinanceViewMiddleware: {}, requireSuperAdminMiddleware: {} }));
+vi.mock("@/lib/middlewares", () => ({ requireFinanceManageMiddleware: {}, requireFinanceViewMiddleware: {}, requireSuperAdminMiddleware: {}, requireExpenseApproveMiddleware: {}, requireExpenseListMiddleware: {} }));
 vi.mock("@/lib/activity-logger.server", () => ({ logActivityQuiet: vi.fn() }));
 
 describe.skipIf(!process.env.TEST_DATABASE_URL)("recording expenses", () => {
-  it("records a manual expense with a payee and no note, and takes the money from the account", async () => {
+  it("records a manual expense with a payee and no note, waiting for approval, without touching the account", async () => {
     const f = await expenseFixture();
     const created = (await createExpenseFn({
       data: { categoryId: f.fuel.id, amount: 2500, walletId: f.cash.id, payee: "  Shell Pump Ravi Road ", expenseDate: EXPENSE_DAY },
@@ -32,11 +31,10 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("recording expenses", () => {
 
     expect(await f.expense(created.id)).toMatchObject({
       amount: "2500.00", payee: "Shell Pump Ravi Road", description: "", origin: "manual", voidedAt: null,
+      status: "pending", reviewedById: null,
     });
-    expect(await f.balanceOf(f.cash.id)).toBe("7500.00");
-    expect((await f.moves(created.id)).map((m) => [m.type, m.amount, m.source, m.description])).toEqual([
-      ["debit", "2500.00", "Expense", null],
-    ]);
+    expect(await f.balanceOf(f.cash.id)).toBe("10000.00");
+    expect(await f.moves(created.id)).toEqual([]);
   });
 
   it("stores a blank payee as empty, not as spaces", async () => {
@@ -48,25 +46,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("recording expenses", () => {
     expect((await f.expense(created.id)).payee).toBeNull();
   });
 
-  it("asks for confirmation before taking an account below zero", async () => {
+  it("records an expense bigger than the account holds; the check waits for approval", async () => {
     const f = await expenseFixture("2000.00");
-    const data = { categoryId: f.fuel.id, amount: 5000, walletId: f.cash.id, expenseDate: EXPENSE_DAY };
-
-    await expect(createExpenseFn({ data, context: f.context } as never)).rejects.toThrow(OVERDRAW_CONFIRM_REQUIRED);
-    expect(await f.balanceOf(f.cash.id)).toBe("2000.00");
-    expect(await db.select().from(expenses).where(eq(expenses.walletId, f.cash.id))).toEqual([]);
-
-    await createExpenseFn({ data: { ...data, allowOverdraw: true }, context: f.context } as never);
-    expect(await f.balanceOf(f.cash.id)).toBe("-3000.00");
-  });
-
-  it("lets an expense take the account to exactly zero without asking", async () => {
-    const f = await expenseFixture("2000.00");
-    await createExpenseFn({
-      data: { categoryId: f.fuel.id, amount: 2000, walletId: f.cash.id, expenseDate: EXPENSE_DAY },
+    const created = (await createExpenseFn({
+      data: { categoryId: f.fuel.id, amount: 5000, walletId: f.cash.id, expenseDate: EXPENSE_DAY },
       context: f.context,
-    } as never);
-    expect(await f.balanceOf(f.cash.id)).toBe("0.00");
+    } as never)) as { id: string };
+    expect((await f.expense(created.id)).status).toBe("pending");
+    expect(await f.balanceOf(f.cash.id)).toBe("2000.00");
   });
 
   it("refuses amounts that round to nothing, switched-off categories, bad dates and unknown accounts", async () => {

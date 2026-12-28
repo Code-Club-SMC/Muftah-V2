@@ -1,5 +1,5 @@
 import Big from "big.js";
-import { and, asc, eq, gte, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gte, isNotNull, isNull, lte, ne, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { suppliers } from "@/db/schemas/core-suppliers";
 import { expenseCategories, expenses, otherIncome } from "@/db/schemas/finance-schema";
@@ -134,6 +134,8 @@ export async function loadMonthlyReport(startYear: number, todayKey: string): Pr
       .where(
         and(
           isNull(otherIncome.voidedAt),
+          // Approved sales only: a waiting one has not reached an account.
+          isNotNull(otherIncome.transactionId),
           gte(otherIncome.incomeDate, fromDate),
           lte(otherIncome.incomeDate, toDate),
         ),
@@ -191,7 +193,7 @@ export async function loadMonthlyReport(startYear: number, todayKey: string): Pr
       .from(expenses)
       .where(
         and(
-          isNull(expenses.voidedAt),
+          isNull(expenses.voidedAt), eq(expenses.status, "approved"),
           notSupplierMoney,
           gte(expenses.expenseDate, fromDate),
           lte(expenses.expenseDate, toDate),
@@ -386,6 +388,8 @@ export async function loadMonthlyReportDetail(line: string, month: MonthKey): Pr
       .where(
         and(
           isNull(otherIncome.voidedAt),
+          // Approved sales only: a waiting one has not reached an account.
+          isNotNull(otherIncome.transactionId),
           gte(otherIncome.incomeDate, fromDate),
           lte(otherIncome.incomeDate, toDate),
         ),
@@ -528,7 +532,7 @@ export async function loadMonthlyReportDetail(line: string, month: MonthKey): Pr
       .where(
         and(
           eq(expenses.categoryId, categoryId),
-          isNull(expenses.voidedAt),
+          isNull(expenses.voidedAt), eq(expenses.status, "approved"),
           notSupplierMoney,
           gte(expenses.expenseDate, fromDate),
           lte(expenses.expenseDate, toDate),

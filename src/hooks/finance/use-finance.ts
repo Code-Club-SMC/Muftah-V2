@@ -1,3 +1,4 @@
+import type { ExpenseStatus } from "@/lib/finance/expense-status";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -14,7 +15,12 @@ import {
 } from "@/server-functions/finance-fn";
 import { listCategoryDefinitionsFn } from "@/server-functions/finance/expense-categories-fn";
 import { getExpenseEntryDefaultsFn } from "@/server-functions/finance/expense-entry-defaults-fn";
-import { updateExpenseFn, voidExpenseFn } from "@/server-functions/finance/expense-corrections-fn";
+import {
+  approveExpenseFn,
+  rejectExpenseFn,
+  updateExpenseFn,
+  voidExpenseFn,
+} from "@/server-functions/finance/expense-corrections-fn";
 import { isOverdrawConfirmError } from "@/lib/finance/expense-corrections";
 import { getMonthToDateRanges } from "@/lib/finance/expense-templates";
 import { getExpenseDateRangeFilters } from "@/lib/finance-expenses";
@@ -42,6 +48,7 @@ export type {
 };
 
 type ExpenseListParams = {
+  status?: ExpenseStatus;
   page?: number;
   limit?: number;
   offset?: number;
@@ -95,6 +102,7 @@ const normalizeExpenseListParams = (params: ExpenseListParams = {}) => {
     dateFrom,
     dateTo,
     fieldFilters = [],
+    status,
   } = params;
 
   const finalOffset = offset ?? (page - 1) * limit;
@@ -111,6 +119,7 @@ const normalizeExpenseListParams = (params: ExpenseListParams = {}) => {
     dateFrom,
     dateTo,
     fieldFilters,
+    status,
   };
 };
 
@@ -126,6 +135,7 @@ const normalizeExpenseKpiParams = (params: ExpenseKpiParams = {}) => ({
 });
 
 const buildExpenseListRequest = (params: ReturnType<typeof normalizeExpenseListParams>) => ({
+  ...(params.status ? { status: params.status } : {}),
   page: params.page,
   limit: params.limit,
   offset: params.offset,
@@ -282,7 +292,7 @@ export const useCreateExpense = () => {
     mutationFn: createExpenseFn,
     onSuccess: () => {
       invalidateExpenseMoney(queryClient);
-      toast.success("Expense recorded");
+      toast.success("Expense recorded", { description: "It takes money from the account once approved." });
     },
     onError: (err: Error) => {
       // The form turns an overdraft refusal into the "Save anyway?" dialog. The balance the form
@@ -303,7 +313,7 @@ export const useUpdateExpense = () => {
     mutationFn: updateExpenseFn,
     onSuccess: (result: { changed: boolean }) => {
       invalidateExpenseMoney(queryClient);
-      if (result.changed) toast.success("Expense updated");
+      if (result.changed) toast.success("Expense updated", { description: "It is waiting for approval again." });
       else toast.info("Nothing changed");
     },
     onError: (err: Error) => {
@@ -327,6 +337,40 @@ export const useVoidExpense = () => {
     },
     onError: (err: Error) =>
       toast.error("Failed to void expense", { description: err.message }),
+  });
+};
+
+export const useApproveExpense = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: approveExpenseFn,
+    onSuccess: () => {
+      invalidateExpenseMoney(queryClient);
+      toast.success("Expense approved");
+    },
+    onError: (err: Error) => {
+      // The page turns an overdraft refusal into the "Approve anyway?" dialog.
+      if (isOverdrawConfirmError(err)) {
+        queryClient.invalidateQueries({ queryKey: ["wallets"] });
+        return;
+      }
+      toast.error("Failed to approve expense", { description: err.message });
+    },
+  });
+};
+
+export const useRejectExpense = () => {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: rejectExpenseFn,
+    onSuccess: () => {
+      invalidateExpenseMoney(queryClient);
+      toast.success("Expense rejected");
+    },
+    onError: (err: Error) =>
+      toast.error("Failed to reject expense", { description: err.message }),
   });
 };
 

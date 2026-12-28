@@ -34,6 +34,7 @@ import { Route as ProtectedSuppliersSupplierIdRouteImport } from './routes/_prot
 import { Route as ProtectedSalesOfflineRouteImport } from './routes/_protected/sales/offline'
 import { Route as ProtectedInventoryReturnedStockRouteImport } from './routes/_protected/inventory/returned-stock'
 import { Route as ProtectedFinancePaymentVerificationRouteImport } from './routes/_protected/finance/payment-verification'
+import { Route as ProtectedFinanceExpenseApprovalsRouteImport } from './routes/_protected/finance/expense-approvals'
 import { Route as ProtectedSalesReturnsIndexRouteImport } from './routes/_protected/sales/returns/index'
 import { Route as ProtectedSalesRecoveryIndexRouteImport } from './routes/_protected/sales/recovery/index'
 import { Route as ProtectedSalesReconciliationIndexRouteImport } from './routes/_protected/sales/reconciliation/index'
@@ -238,6 +239,12 @@ const ProtectedFinancePaymentVerificationRoute =
   ProtectedFinancePaymentVerificationRouteImport.update({
     id: '/finance/payment-verification',
     path: '/finance/payment-verification',
+    getParentRoute: () => ProtectedRouteRoute,
+  } as any)
+const ProtectedFinanceExpenseApprovalsRoute =
+  ProtectedFinanceExpenseApprovalsRouteImport.update({
+    id: '/finance/expense-approvals',
+    path: '/finance/expense-approvals',
     getParentRoute: () => ProtectedRouteRoute,
   } as any)
 const ProtectedSalesReturnsIndexRoute =
@@ -690,6 +697,7 @@ export interface FileRoutesByFullPath {
   '/reports': typeof ProtectedReportsRouteRouteWithChildren
   '/api/health': typeof ApiHealthRoute
   '/attendance/scan': typeof AttendanceScanRoute
+  '/finance/expense-approvals': typeof ProtectedFinanceExpenseApprovalsRoute
   '/finance/payment-verification': typeof ProtectedFinancePaymentVerificationRoute
   '/inventory/returned-stock': typeof ProtectedInventoryReturnedStockRoute
   '/sales/offline': typeof ProtectedSalesOfflineRoute
@@ -788,6 +796,7 @@ export interface FileRoutesByTo {
   '/offline-desk': typeof OfflineDeskRoute
   '/api/health': typeof ApiHealthRoute
   '/attendance/scan': typeof AttendanceScanRoute
+  '/finance/expense-approvals': typeof ProtectedFinanceExpenseApprovalsRoute
   '/finance/payment-verification': typeof ProtectedFinancePaymentVerificationRoute
   '/inventory/returned-stock': typeof ProtectedInventoryReturnedStockRoute
   '/sales/offline': typeof ProtectedSalesOfflineRoute
@@ -890,6 +899,7 @@ export interface FileRoutesById {
   '/_protected/reports': typeof ProtectedReportsRouteRouteWithChildren
   '/api/health': typeof ApiHealthRoute
   '/attendance/scan': typeof AttendanceScanRoute
+  '/_protected/finance/expense-approvals': typeof ProtectedFinanceExpenseApprovalsRoute
   '/_protected/finance/payment-verification': typeof ProtectedFinancePaymentVerificationRoute
   '/_protected/inventory/returned-stock': typeof ProtectedInventoryReturnedStockRoute
   '/_protected/sales/offline': typeof ProtectedSalesOfflineRoute
@@ -991,6 +1001,7 @@ export interface FileRouteTypes {
     | '/reports'
     | '/api/health'
     | '/attendance/scan'
+    | '/finance/expense-approvals'
     | '/finance/payment-verification'
     | '/inventory/returned-stock'
     | '/sales/offline'
@@ -1089,6 +1100,7 @@ export interface FileRouteTypes {
     | '/offline-desk'
     | '/api/health'
     | '/attendance/scan'
+    | '/finance/expense-approvals'
     | '/finance/payment-verification'
     | '/inventory/returned-stock'
     | '/sales/offline'
@@ -1190,6 +1202,7 @@ export interface FileRouteTypes {
     | '/_protected/reports'
     | '/api/health'
     | '/attendance/scan'
+    | '/_protected/finance/expense-approvals'
     | '/_protected/finance/payment-verification'
     | '/_protected/inventory/returned-stock'
     | '/_protected/sales/offline'
@@ -1470,6 +1483,13 @@ declare module '@tanstack/react-router' {
       path: '/finance/payment-verification'
       fullPath: '/finance/payment-verification'
       preLoaderRoute: typeof ProtectedFinancePaymentVerificationRouteImport
+      parentRoute: typeof ProtectedRouteRoute
+    }
+    '/_protected/finance/expense-approvals': {
+      id: '/_protected/finance/expense-approvals'
+      path: '/finance/expense-approvals'
+      fullPath: '/finance/expense-approvals'
+      preLoaderRoute: typeof ProtectedFinanceExpenseApprovalsRouteImport
       parentRoute: typeof ProtectedRouteRoute
     }
     '/_protected/sales/returns/': {
@@ -2053,6 +2073,7 @@ const ProtectedReportsRouteRouteWithChildren =
 
 interface ProtectedRouteRouteChildren {
   ProtectedReportsRouteRoute: typeof ProtectedReportsRouteRouteWithChildren
+  ProtectedFinanceExpenseApprovalsRoute: typeof ProtectedFinanceExpenseApprovalsRoute
   ProtectedFinancePaymentVerificationRoute: typeof ProtectedFinancePaymentVerificationRoute
   ProtectedInventoryReturnedStockRoute: typeof ProtectedInventoryReturnedStockRoute
   ProtectedSalesOfflineRoute: typeof ProtectedSalesOfflineRoute
@@ -2130,6 +2151,7 @@ interface ProtectedRouteRouteChildren {
 
 const ProtectedRouteRouteChildren: ProtectedRouteRouteChildren = {
   ProtectedReportsRouteRoute: ProtectedReportsRouteRouteWithChildren,
+  ProtectedFinanceExpenseApprovalsRoute: ProtectedFinanceExpenseApprovalsRoute,
   ProtectedFinancePaymentVerificationRoute:
     ProtectedFinancePaymentVerificationRoute,
   ProtectedInventoryReturnedStockRoute: ProtectedInventoryReturnedStockRoute,

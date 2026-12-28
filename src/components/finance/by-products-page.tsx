@@ -122,6 +122,9 @@ export function ByProductsPage() {
                       <span className={cn(voided && "line-through")}>{row.itemName}</span>
                       {voided && <p className="text-xs">Voided: {row.voidReason}</p>}
                       {!voided && row.note && <p className="text-xs text-muted-foreground">{row.note}</p>}
+                      {row.waitingApproval && (
+                        <p className="text-xs text-amber-600">Waiting for approval; not in the account yet</p>
+                      )}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{Number(row.quantity)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatRupees(row.unitPrice)}</TableCell>

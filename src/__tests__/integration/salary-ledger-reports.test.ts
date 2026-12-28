@@ -22,6 +22,7 @@ vi.mock("@tanstack/react-start", () => ({ createServerFn: () => {
 vi.mock("@/lib/middlewares", () => ({
   requireFinanceManageMiddleware: {}, requireFinanceViewMiddleware: {}, requireSuperAdminMiddleware: {},
   requireHrManageMiddleware: {}, requireHrViewMiddleware: {}, requireReportsViewMiddleware: {},
+  requireExpenseApproveMiddleware: {}, requireExpenseListMiddleware: {},
 }));
 vi.mock("@/lib/activity-logger.server", () => ({ logActivityQuiet: vi.fn() }));
 

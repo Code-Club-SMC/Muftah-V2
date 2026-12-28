@@ -171,6 +171,8 @@ export const payments = pgTable(
     chequeBank: text("cheque_bank"),
     chequeDate: timestamp("cheque_date", { withTimezone: true }),
     expenseType: text("expense_type"),
+    // Salesman whose salary the distributor paid; the salary advance is made when the offset is approved.
+    expenseEmployeeId: text("expense_employee_id").references(() => employees.id),
     recordedById: text("recorded_by_id")
       .notNull()
       .references(() => user.id),
@@ -197,8 +199,7 @@ export const payments = pgTable(
     methodStatusCheck: check(
       "payments_method_status_check",
       sql`(
-        (${table.method} in ('cash', 'expense_offset', 'customer_credit') and ${table.status} in ('confirmed', 'reversed')) or
-        (${table.method} = 'bank_transfer' and ${table.status} in ('pending', 'confirmed', 'cancelled', 'reversed')) or
+        (${table.method} in ('cash', 'expense_offset', 'customer_credit', 'bank_transfer') and ${table.status} in ('pending', 'confirmed', 'cancelled', 'reversed')) or
         (${table.method} = 'cheque' and ${table.status} in ('pending', 'confirmed', 'returned', 'cancelled', 'reversed'))
       )`,
     ),

@@ -38,11 +38,6 @@ import {
   type ExpenseFieldDraftValue,
 } from "@/lib/finance-expenses";
 import {
-  describeWalletChange,
-  isOverdrawConfirmError,
-  planExpenseWalletChanges,
-} from "@/lib/finance/expense-corrections";
-import {
   formatAmountInput,
   formatRupees,
   getBalanceAfter,
@@ -69,7 +64,6 @@ import { ExpenseCategoryPicker } from "./expense-category-picker";
 import { ExpenseDynamicFieldInput } from "./expense-dynamic-field-input";
 import { ExpensePayeeField } from "./expense-payee-field";
 import { ExpenseTemplateChips } from "./expense-template-chips";
-import { OverdrawConfirmDialog } from "./overdraw-confirm-dialog";
 
 type ExpenseFormSheetProps = {
   open: boolean;
@@ -202,7 +196,6 @@ export function ExpenseFormSheet({
   const [draft, setDraft] = useState<ExpenseDraft>(emptyDraft);
   const [initialKey, setInitialKey] = useState(() => draftKey(emptyDraft()));
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const [pendingMode, setPendingMode] = useState<SaveMode | null>(null);
   const [depositOpen, setDepositOpen] = useState(false);
   const [templateId, setTemplateId] = useState<string | null>(null);
   const { data: templates = [] } = useExpenseTemplates(open && !isEdit);
@@ -226,7 +219,6 @@ export function ExpenseFormSheet({
     setTemplateId(expense ? null : (template?.id ?? null));
     setInitialKey(draftKey(next));
     setDetailsOpen(false);
-    setPendingMode(null);
     setDepositOpen(false);
     // Wallet balances change often; the form only needs them once per open to pick a valid default.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -262,16 +254,9 @@ export function ExpenseFormSheet({
 
   const wallet = wallets.find((item) => item.id === draft.walletId);
   const amount = parseAmountInput(draft.amount);
-  const walletChanges =
-    expense?.wallet && draft.walletId && amount > 0
-      ? planExpenseWalletChanges({ walletId: expense.wallet.id, amount: expense.amount }, { walletId: draft.walletId, amount })
-      : [];
-  // Create: the whole amount leaves the account. Edit: only the extra taken from the chosen account.
-  const debitOnWallet: string | number = isEdit
-    ? (walletChanges.find((change) => change.walletId === draft.walletId && change.type === "debit")?.amount ?? 0)
-    : amount;
-  const balanceAfter = wallet && amount > 0 ? getBalanceAfter(wallet.balance, debitOnWallet) : null;
-  const overdrawn = balanceAfter !== null && Number(debitOnWallet) > 0 && Number(balanceAfter) < 0;
+  // Nothing leaves the account on save; this warns what approval would do to today's balance.
+  const balanceAfter = !isEdit && wallet && amount > 0 ? getBalanceAfter(wallet.balance, amount) : null;
+  const overdrawn = balanceAfter !== null && Number(balanceAfter) < 0;
 
   const isPending = createMutation.isPending || updateMutation.isPending;
   const isDirty = draftKey(draft) !== initialKey;
@@ -291,7 +276,7 @@ export function ExpenseFormSheet({
     setTemplateId(picked.id);
   };
 
-  const save = (mode: SaveMode, allowOverdraw = false) => {
+  const save = (mode: SaveMode) => {
     if (isPending) return;
     if (amount <= 0) return void toast.error("Enter the amount");
     if (amount > MAX_EXPENSE_AMOUNT) return void toast.error("Amount is too large");
@@ -304,7 +289,6 @@ export function ExpenseFormSheet({
       setDetailsOpen(true);
       return void toast.error(built.error);
     }
-    if (overdrawn && !allowOverdraw) return void setPendingMode(mode);
 
     const payload = {
       categoryId: draft.categoryId,
@@ -314,19 +298,13 @@ export function ExpenseFormSheet({
       description: draft.note.trim(),
       expenseDate: draft.expenseDate.toISOString(),
       slipNumber: draft.slipNumber.trim() || undefined,
-      allowOverdraw,
       fieldValues: built.values ?? [],
       templateId: templateId ?? undefined,
     };
-    // The balance can change between typing and saving; the server then asks for the same confirmation.
-    const onError = (error: Error) => {
-      if (isOverdrawConfirmError(error)) setPendingMode(mode);
-    };
-
     if (expense) {
       updateMutation.mutate(
         { data: { ...payload, expenseId: expense.id } },
-        { onSuccess: () => onOpenChange(false), onError },
+        { onSuccess: () => onOpenChange(false) },
       );
       return;
     }
@@ -343,15 +321,8 @@ export function ExpenseFormSheet({
           setDetailsOpen(false);
           amountRef.current?.focus();
         },
-        onError,
       },
     );
-  };
-
-  const confirmOverdraw = () => {
-    const mode = pendingMode ?? "close";
-    setPendingMode(null);
-    save(mode, true);
   };
 
   return (
@@ -362,8 +333,8 @@ export function ExpenseFormSheet({
         title={isEdit ? "Edit expense" : "Record expense"}
         description={
           isEdit
-            ? "Your changes are saved with your name. Any money difference is corrected on the account today."
-            : "What did you pay for, and how much?"
+            ? "Your changes are saved with your name and the expense goes back to waiting for approval. If it was approved, its money returns to the account until it is approved again."
+            : "What did you pay for, and how much? It takes money from the account once approved."
         }
         icon={ReceiptIcon}
         isDirty={isDirty && !isPending}
@@ -457,12 +428,6 @@ export function ExpenseFormSheet({
               </SelectContent>
             </Select>
 
-            {walletChanges.map((change) => (
-              <p key={`${change.type}-${change.walletId}`} className="text-sm text-muted-foreground">
-                {describeWalletChange(change, wallets.find((item) => item.id === change.walletId)?.name ?? "the account")}
-              </p>
-            ))}
-
             {overdrawn && wallet && balanceAfter ? (
               <div
                 role="alert"
@@ -470,7 +435,7 @@ export function ExpenseFormSheet({
               >
                 <span className="flex items-start gap-2">
                   <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-amber-600" />
-                  {`${wallet.name} will go to ${formatRupees(balanceAfter)}. Usually means a deposit wasn't recorded.`}
+                  {`Once approved, ${wallet.name} will go to ${formatRupees(balanceAfter)}. Usually means a deposit wasn't recorded.`}
                 </span>
                 <Button
                   type="button"
@@ -574,17 +539,6 @@ export function ExpenseFormSheet({
         </div>
       </ResponsiveSheet>
 
-      <OverdrawConfirmDialog
-        open={pendingMode !== null}
-        onOpenChange={(next) => {
-          if (!next) setPendingMode(null);
-        }}
-        walletName={wallet?.name ?? "This account"}
-        balance={wallet?.balance ?? "0"}
-        balanceAfter={balanceAfter ?? "0"}
-        onConfirm={confirmOverdraw}
-        pending={isPending}
-      />
       <DepositSheet
         open={depositOpen}
         onOpenChange={setDepositOpen}

@@ -15,7 +15,7 @@ import {
   OVERDRAW_CONFIRM_REQUIRED,
 } from "@/lib/finance/expense-corrections";
 import { createExpenseFn } from "@/server-functions/finance-fn";
-import { updateExpenseFn, voidExpenseFn } from "@/server-functions/finance/expense-corrections-fn";
+import { approveExpenseFn, rejectExpenseFn, updateExpenseFn, voidExpenseFn } from "@/server-functions/finance/expense-corrections-fn";
 import { EXPENSE_DAY, expenseFixture } from "./expense-fixture";
 
 // Only HTTP/session transport is bypassed; validators, handlers and SQL are real.
@@ -29,7 +29,7 @@ vi.mock("@tanstack/react-start", () => ({ createServerFn: () => {
   };
   return builder;
 } }));
-vi.mock("@/lib/middlewares", () => ({ requireFinanceManageMiddleware: {}, requireFinanceViewMiddleware: {}, requireSuperAdminMiddleware: {} }));
+vi.mock("@/lib/middlewares", () => ({ requireFinanceManageMiddleware: {}, requireFinanceViewMiddleware: {}, requireSuperAdminMiddleware: {}, requireExpenseApproveMiddleware: {}, requireExpenseListMiddleware: {} }));
 vi.mock("@/lib/activity-logger.server", () => ({ logActivityQuiet: vi.fn() }));
 
 type Fixture = Awaited<ReturnType<typeof expenseFixture>>;
@@ -39,6 +39,16 @@ const record = async (f: Fixture, amount: number, extra: Record<string, unknown>
     data: { categoryId: f.fuel.id, amount, walletId: f.cash.id, expenseDate: EXPENSE_DAY, ...extra },
     context: f.context,
   } as never)) as { id: string };
+
+/** Recorded by the accountant and approved by the manager, so its money has left the account. */
+const recordApproved = async (f: Fixture, amount: number, extra: Record<string, unknown> = {}) => {
+  const created = await record(f, amount, extra);
+  await f.approve(created.id, true);
+  return created;
+};
+
+const reject = async (f: Fixture, expenseId: string, reason = "Wrong amount", context: unknown = f.approverContext) =>
+  rejectExpenseFn({ data: { expenseId, reason }, context } as never);
 
 const edit = async (f: Fixture, expenseId: string, changes: Record<string, unknown>) =>
   updateExpenseFn({
@@ -58,15 +68,112 @@ const corrections = async (f: Fixture, expenseId: string) =>
 const editLog = async (expenseId: string) =>
   db.select().from(expenseEdits).where(eq(expenseEdits.expenseId, expenseId));
 
-describe.skipIf(!process.env.TEST_DATABASE_URL)("editing and voiding expenses", () => {
-  it("corrects the account today and logs the change when the amount goes up", async () => {
+describe.skipIf(!process.env.TEST_DATABASE_URL)("approving and rejecting expenses", () => {
+  it("takes the money only when another person approves it", async () => {
+    const f = await expenseFixture();
+    const { id } = await record(f, 5000);
+    expect(await f.balanceOf(f.cash.id)).toBe("10000.00");
+
+    await f.approve(id);
+
+    expect(await f.balanceOf(f.cash.id)).toBe("5000.00");
+    expect(await corrections(f, id)).toEqual([["debit", "5000.00", f.cash.id, "Approved expense of 12 Oct 2026"]]);
+    const row = await f.expense(id);
+    expect(row).toMatchObject({ status: "approved", reviewedById: f.approver.id, reviewNote: null });
+    expect(row.reviewedAt).toBeInstanceOf(Date);
+  });
+
+  it("refuses an approval or rejection by the person who recorded it, unless they are super admin", async () => {
+    const f = await expenseFixture();
+    const { id } = await record(f, 5000);
+    const own = { ...f.context, authContext: { ...f.context.authContext, permissions: new Set(["finance.expenses.approve"]) } };
+
+    await expect(approveExpenseFn({ data: { expenseId: id }, context: own } as never)).rejects.toThrow("recorded yourself");
+    await expect(reject(f, id, "Wrong amount", own)).rejects.toThrow("recorded yourself");
+    expect(await f.balanceOf(f.cash.id)).toBe("10000.00");
+
+    const superAdmin = { ...f.context, authContext: { ...f.context.authContext, permissions: new Set(["*"]) } };
+    await approveExpenseFn({ data: { expenseId: id }, context: superAdmin } as never);
+    expect((await f.expense(id)).status).toBe("approved");
+  });
+
+  it("asks before an approval takes the account below zero, and allows exactly zero", async () => {
+    const f = await expenseFixture("2000.00");
+    const { id } = await record(f, 5000);
+
+    await expect(f.approve(id)).rejects.toThrow(OVERDRAW_CONFIRM_REQUIRED);
+    expect(await f.balanceOf(f.cash.id)).toBe("2000.00");
+    expect((await f.expense(id)).status).toBe("pending");
+
+    await f.approve(id, true);
+    expect(await f.balanceOf(f.cash.id)).toBe("-3000.00");
+
+    const g = await expenseFixture("2000.00");
+    const exact = await record(g, 2000);
+    await g.approve(exact.id);
+    expect(await g.balanceOf(g.cash.id)).toBe("0.00");
+  });
+
+  it("approves only once, even when two people click at the same moment", async () => {
     const f = await expenseFixture();
     const { id } = await record(f, 5000);
 
+    const results = await Promise.allSettled([f.approve(id), f.approve(id)]);
+
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(await f.balanceOf(f.cash.id)).toBe("5000.00");
+  });
+
+  it("rejects with a reason and no money; editing sends it back for approval", async () => {
+    const f = await expenseFixture();
+    const { id } = await record(f, 5000);
+
+    await expect(reject(f, id, " ab ")).rejects.toThrow();
+    await reject(f, id, "Slip shows Rs 4,500");
+
+    expect(await f.expense(id)).toMatchObject({ status: "rejected", reviewNote: "Slip shows Rs 4,500", reviewedById: f.approver.id });
+    expect(await f.moves(id)).toEqual([]);
+    await expect(f.approve(id)).rejects.toThrow("no longer waiting");
+
+    await edit(f, id, { amount: 4500 });
+    expect(await f.expense(id)).toMatchObject({ status: "pending", reviewNote: null, reviewedById: null });
+
+    await f.approve(id);
+    expect(await f.balanceOf(f.cash.id)).toBe("5500.00");
+  });
+
+  it("refuses to approve expenses made by other screens, voided ones and unknown ones", async () => {
+    const f = await expenseFixture();
+    const systemId = createId();
+    await db.insert(expenses).values({
+      id: systemId, description: "Supplier Purchase: Soda Ash", category: f.fuel.name, categoryId: f.fuel.id,
+      amount: "300.00", walletId: f.cash.id, performedById: f.actor.id,
+    });
+    await expect(f.approve(systemId)).rejects.toThrow("no longer waiting");
+
+    const { id } = await record(f, 100);
+    await voidIt(f, id);
+    await expect(f.approve(id)).rejects.toThrow("voided");
+
+    await expect(f.approve("missing-expense")).rejects.toThrow("Expense not found");
+  });
+});
+
+describe.skipIf(!process.env.TEST_DATABASE_URL)("editing and voiding expenses", () => {
+  it("editing an approved expense gives its money back and sends it back for approval", async () => {
+    const f = await expenseFixture();
+    const { id } = await recordApproved(f, 5000);
+
     expect(await edit(f, id, { amount: 5500, payee: "LESCO", description: "October bill" })).toEqual({ changed: true });
 
-    expect(await f.balanceOf(f.cash.id)).toBe("4500.00");
-    expect(await corrections(f, id)).toEqual([["debit", "500.00", f.cash.id, "Correction to expense of 12 Oct 2026"]]);
+    expect(await f.balanceOf(f.cash.id)).toBe("10000.00");
+    expect(await f.expense(id)).toMatchObject({
+      amount: "5500.00", payee: "LESCO", description: "October bill", status: "pending", reviewedById: null,
+    });
+    expect(await corrections(f, id)).toEqual([
+      ["credit", "5000.00", f.cash.id, "Expense of 12 Oct 2026 edited, back to waiting for approval"],
+      ["debit", "5000.00", f.cash.id, "Approved expense of 12 Oct 2026"],
+    ]);
     const [log] = await editLog(id);
     expect(log.editedById).toBe(f.actor.id);
     expect(log.changes).toEqual([
@@ -74,34 +181,34 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("editing and voiding expenses", 
       { field: "Paid to", from: "", to: "LESCO" },
       { field: "Note", from: "", to: "October bill" },
     ]);
-    expect(await f.expense(id)).toMatchObject({ amount: "5500.00", payee: "LESCO", description: "October bill" });
+
+    await f.approve(id);
+    expect(await f.balanceOf(f.cash.id)).toBe("4500.00");
   });
 
-  it("gives money back when the amount goes down, even by paisa", async () => {
+  it("re-approval charges the account the expense was moved to", async () => {
     const f = await expenseFixture();
-    const { id } = await record(f, 5000);
-
-    await edit(f, id, { amount: 4999.5 });
-
-    expect(await f.balanceOf(f.cash.id)).toBe("5000.50");
-    expect(await corrections(f, id)).toEqual([["credit", "0.50", f.cash.id, "Correction to expense of 12 Oct 2026"]]);
-    expect((await editLog(id))[0].changes).toEqual([{ field: "Amount", from: "Rs 5,000", to: "Rs 4,999.50" }]);
-  });
-
-  it("moves the money when the account changes", async () => {
-    const f = await expenseFixture();
-    const { id } = await record(f, 5000);
+    const { id } = await recordApproved(f, 5000);
 
     await edit(f, id, { walletId: f.bank.id });
+    expect(await f.balanceOf(f.cash.id)).toBe("10000.00");
+    expect(await f.balanceOf(f.bank.id)).toBe("50000.00");
+    expect((await editLog(id))[0].changes).toEqual([{ field: "Paid from", from: f.cash.name, to: f.bank.name }]);
 
+    await f.approve(id);
     expect(await f.balanceOf(f.cash.id)).toBe("10000.00");
     expect(await f.balanceOf(f.bank.id)).toBe("45000.00");
-    expect(await corrections(f, id)).toEqual([
-      ["credit", "5000.00", f.cash.id, "Correction to expense of 12 Oct 2026"],
-      ["debit", "5000.00", f.bank.id, "Correction to expense of 12 Oct 2026"],
-    ]);
-    const [log] = await editLog(id);
-    expect(log.changes).toEqual([{ field: "Paid from", from: f.cash.name, to: f.bank.name }]);
+  });
+
+  it("editing a waiting expense moves no money, even past the account balance", async () => {
+    const f = await expenseFixture("2000.00");
+    const { id } = await record(f, 1000);
+
+    await edit(f, id, { amount: 4000 });
+
+    expect(await f.balanceOf(f.cash.id)).toBe("2000.00");
+    expect(await f.moves(id)).toEqual([]);
+    expect(await f.expense(id)).toMatchObject({ amount: "4000.00", status: "pending" });
   });
 
   it("still logs a move between two accounts that share a name", async () => {
@@ -116,36 +223,15 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("editing and voiding expenses", 
     ]);
   });
 
-  it("saves nothing when nothing changed", async () => {
+  it("saves nothing and keeps the approval when nothing changed", async () => {
     const f = await expenseFixture();
-    const { id } = await record(f, 5000);
+    const { id } = await recordApproved(f, 5000);
 
     expect(await edit(f, id, {})).toEqual({ changed: false });
 
     expect(await editLog(id)).toEqual([]);
     expect(await f.moves(id)).toHaveLength(1);
-  });
-
-  it("asks before an edit takes the account below zero, and changes nothing until confirmed", async () => {
-    const f = await expenseFixture("2000.00");
-    const { id } = await record(f, 1000);
-
-    await expect(edit(f, id, { amount: 4000, payee: "Someone" })).rejects.toThrow(OVERDRAW_CONFIRM_REQUIRED);
-    expect(await f.balanceOf(f.cash.id)).toBe("1000.00");
-    expect(await f.expense(id)).toMatchObject({ amount: "1000.00", payee: null });
-    expect(await editLog(id)).toEqual([]);
-
-    await edit(f, id, { amount: 4000, allowOverdraw: true });
-    expect(await f.balanceOf(f.cash.id)).toBe("-2000.00");
-  });
-
-  it("asks before moving an expense to an account that cannot cover it", async () => {
-    const f = await expenseFixture("100.00");
-    const { id } = await record(f, 50, { walletId: f.bank.id });
-
-    await expect(edit(f, id, { amount: 500, walletId: f.cash.id })).rejects.toThrow(OVERDRAW_CONFIRM_REQUIRED);
-    expect(await f.balanceOf(f.bank.id)).toBe("49950.00");
-    expect(await f.balanceOf(f.cash.id)).toBe("100.00");
+    expect((await f.expense(id)).status).toBe("approved");
   });
 
   it("drops the old category's custom fields when the category changes", async () => {
@@ -194,9 +280,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("editing and voiding expenses", 
     await expect(edit(other, otherId, { categoryId: f.fuel.id, amount: 100 })).rejects.toThrow("Please select an active category");
   });
 
-  it("voids an expense, returns the money today and blocks further changes", async () => {
+  it("voids an approved expense, returns the money today and blocks further changes", async () => {
     const f = await expenseFixture();
-    const { id } = await record(f, 5000);
+    const { id } = await recordApproved(f, 5000);
 
     await voidIt(f, id);
 
@@ -212,11 +298,28 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("editing and voiding expenses", 
     expect(await f.balanceOf(f.cash.id)).toBe("10000.00");
   });
 
-  it("voiding after edits returns exactly what is still taken, to the current account", async () => {
+  it("voids a waiting or rejected expense without moving money", async () => {
     const f = await expenseFixture();
-    const { id } = await record(f, 5000);
+    const waiting = await record(f, 5000);
+    const rejected = await record(f, 700);
+    await reject(f, rejected.id);
+
+    await voidIt(f, waiting.id);
+    await voidIt(f, rejected.id);
+
+    expect(await f.balanceOf(f.cash.id)).toBe("10000.00");
+    expect((await f.expense(waiting.id)).voidTransactionId).toBeNull();
+    expect(await f.moves(waiting.id)).toEqual([]);
+    expect(await f.moves(rejected.id)).toEqual([]);
+  });
+
+  it("voiding after edits and re-approval returns exactly what is still taken, to the current account", async () => {
+    const f = await expenseFixture();
+    const { id } = await recordApproved(f, 5000);
     await edit(f, id, { amount: 7000 });
+    await f.approve(id);
     await edit(f, id, { amount: 7000, walletId: f.bank.id });
+    await f.approve(id);
 
     await voidIt(f, id);
 
@@ -226,7 +329,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("editing and voiding expenses", 
 
   it("returns money on void even when that account is overdrawn", async () => {
     const f = await expenseFixture("100.00");
-    const { id } = await record(f, 500, { allowOverdraw: true });
+    const { id } = await recordApproved(f, 500);
     await voidIt(f, id);
     expect(await f.balanceOf(f.cash.id)).toBe("100.00");
   });
@@ -257,14 +360,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("editing and voiding expenses", 
     await expect(voidIt(f, id)).rejects.toThrow(EXPENSE_AUTO_LOCK_MESSAGE);
   });
 
-  it("applies two edits made at the same moment one after the other", async () => {
+  it("applies two edits of an approved expense made at the same moment one after the other", async () => {
     const f = await expenseFixture();
-    const { id } = await record(f, 5000);
+    const { id } = await recordApproved(f, 5000);
 
     await Promise.all([edit(f, id, { amount: 6000 }), edit(f, id, { amount: 7000 })]);
 
-    const final = (await f.expense(id)).amount;
-    expect(["6000.00", "7000.00"]).toContain(final);
-    expect(await f.balanceOf(f.cash.id)).toBe((10000 - Number(final)).toFixed(2));
+    expect(["6000.00", "7000.00"]).toContain((await f.expense(id)).amount);
+    // The money goes back once, not twice.
+    expect(await f.balanceOf(f.cash.id)).toBe("10000.00");
   });
 });

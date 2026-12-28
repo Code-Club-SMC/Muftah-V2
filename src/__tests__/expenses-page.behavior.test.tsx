@@ -30,6 +30,11 @@ const base: ExpenseListItem = {
   voidedAt: null,
   voidReason: null,
   voidedBy: null,
+  status: "approved",
+  reviewedAt: null,
+  reviewNote: null,
+  reviewedBy: null,
+  performedById: "user-1",
   edits: [
     {
       id: "edit-1",

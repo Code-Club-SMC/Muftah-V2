@@ -122,7 +122,7 @@ function CollectionsReportPage() {
                   accentColor={ACCENT}
                 />
                 <SummaryCard
-                  label="Pending Verification"
+                  label="Waiting for Approval"
                   value={formatReportMoney(data.summary.pending)}
                   accentColor={ACCENT}
                 />
@@ -178,7 +178,7 @@ function CollectionsReportPage() {
             {data.pending.length > 0 && (
               <section>
                 <SectionTitle accentColor={ACCENT}>
-                  Pending Verification
+                  Waiting for Approval
                 </SectionTitle>
                 <ReportTable
                   headers={[

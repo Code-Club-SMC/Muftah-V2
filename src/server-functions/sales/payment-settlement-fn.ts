@@ -1,5 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
-import { and, count, desc, eq, ne } from "drizzle-orm";
+import { count, desc, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import { payments } from "@/db/schemas/sales-erp-schema";
 import {
@@ -30,21 +30,26 @@ const reverseSchema = resolveSchema.extend({
 	commissionBearer: z.enum(["booker", "company"]).default("booker"),
 });
 
+type Method = (typeof payments.$inferSelect)["method"];
+
 async function requirePaymentMethod(
 	tx: SalesTransaction,
 	paymentId: string,
-	method: "bank_transfer" | "cheque",
+	method: Method | Method[],
 ): Promise<void> {
+	const allowed = Array.isArray(method) ? method : [method];
 	const payment = await tx.query.payments.findFirst({
 		where: eq(payments.id, paymentId),
 		columns: { method: true },
 	});
 	if (!payment) throw new Error("Payment not found");
-	if (payment.method !== method) {
+	if (!allowed.includes(payment.method)) {
 		throw new Error(
 			method === "cheque"
 				? "This action requires a cheque payment"
-				: "This action requires a bank transfer payment",
+				: method === "bank_transfer"
+					? "This action requires a bank transfer payment"
+					: "Use the bank transfer or cheque action for this payment",
 		);
 	}
 }
@@ -66,16 +71,8 @@ export const getPendingPaymentVerificationFn = createServerFn()
 			data.view === "pending"
 				? eq(payments.status, "pending")
 				: ne(payments.status, "pending");
-		const methodCondition =
-			data.view === "pending"
-				? and(
-						statusCondition,
-						// Cash, expense offsets, and customer credits never enter verification.
-						ne(payments.method, "cash"),
-						ne(payments.method, "expense_offset"),
-						ne(payments.method, "customer_credit"),
-					)
-				: statusCondition;
+		// Every way of paying an invoice waits here for approval.
+		const methodCondition = statusCondition;
 
 		const [rows, totalRows] = await Promise.all([
 			db.query.payments.findMany({
@@ -128,6 +125,7 @@ export const confirmBankTransferFn = createServerFn()
 			return confirmPendingPayment(tx, {
 				...data,
 				actorId: context.session.user.id,
+				actorIsSuperAdmin: context.authContext.permissions.has("*"),
 			});
 		});
 
@@ -154,6 +152,7 @@ export const clearChequeFn = createServerFn()
 			return confirmPendingPayment(tx, {
 				...data,
 				actorId: context.session.user.id,
+				actorIsSuperAdmin: context.authContext.permissions.has("*"),
 			});
 		});
 
@@ -180,6 +179,7 @@ export const returnChequeFn = createServerFn()
 			return resolvePendingPayment(tx, {
 				...data,
 				actorId: context.session.user.id,
+				actorIsSuperAdmin: context.authContext.permissions.has("*"),
 				resolution: "returned",
 			});
 		});
@@ -195,6 +195,52 @@ export const cancelBankTransferFn = createServerFn()
 			return resolvePendingPayment(tx, {
 				...data,
 				actorId: context.session.user.id,
+				actorIsSuperAdmin: context.authContext.permissions.has("*"),
+				resolution: "cancelled",
+			});
+		});
+	});
+
+/** Approve a waiting cash payment, expense offset or use of store credit. */
+export const approvePaymentFn = createServerFn()
+	.middleware([requirePaymentVerificationMiddleware])
+	.inputValidator((input: unknown) => confirmSchema.parse(input))
+	.handler(async ({ data, context }) => {
+		const { db } = await import("@/db");
+		const result = await db.transaction(async (tx) => {
+			await requirePaymentMethod(tx, data.paymentId, ["cash", "expense_offset", "customer_credit"]);
+			return confirmPendingPayment(tx, {
+				...data,
+				actorId: context.session.user.id,
+				actorIsSuperAdmin: context.authContext.permissions.has("*"),
+			});
+		});
+
+		logActivityQuiet({
+			module: "sales",
+			action: "confirmed",
+			entityType: "payment",
+			entityId: data.paymentId,
+			actorId: context.authContext.session.user.id,
+			actorName: context.authContext.session.user.name,
+			description: `Approved ${result.method.replace("_", " ")} payment of PKR ${result.amount}`,
+		});
+
+		return result;
+	});
+
+/** Reject a waiting cash payment, expense offset or use of store credit: nothing is counted. */
+export const rejectPaymentFn = createServerFn()
+	.middleware([requirePaymentVerificationMiddleware])
+	.inputValidator((input: unknown) => resolveSchema.parse(input))
+	.handler(async ({ data, context }) => {
+		const { db } = await import("@/db");
+		return db.transaction(async (tx) => {
+			await requirePaymentMethod(tx, data.paymentId, ["cash", "expense_offset", "customer_credit"]);
+			return resolvePendingPayment(tx, {
+				...data,
+				actorId: context.session.user.id,
+				actorIsSuperAdmin: context.authContext.permissions.has("*"),
 				resolution: "cancelled",
 			});
 		});

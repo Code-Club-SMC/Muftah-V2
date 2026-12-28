@@ -58,7 +58,9 @@ import { Textarea } from "@/components/ui/textarea";
 import {
 	type PaymentSettlementRow,
 	type PaymentSettlementView,
+	useApprovePayment,
 	useCancelBankTransfer,
+	useRejectPayment,
 	useClearCheque,
 	useConfirmBankTransfer,
 	usePaymentSettlements,
@@ -67,8 +69,12 @@ import {
 } from "@/hooks/sales/use-payment-settlement";
 import { usePaymentCommission } from "@/hooks/sales/use-recovery-commission";
 import { formatPKR, formatPKRPrecise } from "@/lib/currency-format";
+import { useViewerAccess } from "@/hooks/use-viewer-access";
+import { IncomingReceiptsCard } from "./incoming-receipts-card";
 
 type SettlementAction =
+	| "approve"
+	| "reject"
 	| "confirm-bank"
 	| "clear-cheque"
 	| "return-cheque"
@@ -84,6 +90,19 @@ const actionCopy: Record<
 	SettlementAction,
 	{ title: string; description: string; submit: string; destructive?: boolean }
 > = {
+	approve: {
+		title: "Approve payment",
+		description:
+			"Approve only after you have the money, or after checking the expense or store credit. Cash goes into the selected account now.",
+		submit: "Approve",
+	},
+	reject: {
+		title: "Reject payment",
+		description:
+			"Nothing is counted: the amount stays outstanding on the invoice, and store credit goes back to the customer.",
+		submit: "Reject",
+		destructive: true,
+	},
 	"confirm-bank": {
 		title: "Confirm bank transfer",
 		description:
@@ -144,7 +163,7 @@ function methodLabel(method: PaymentSettlementRow["method"] | string) {
 function statusLabel(status: PaymentSettlementRow["status"]) {
 	switch (status) {
 		case "pending":
-			return "Pending Verification";
+			return "Waiting for approval";
 		case "confirmed":
 			return "Confirmed";
 		case "returned":
@@ -178,6 +197,11 @@ export function PaymentVerificationPage() {
 
 	const filters = useMemo(() => ({ view, page, limit: 25 }), [view, page]);
 	const settlementQuery = usePaymentSettlements(filters);
+	const approvePayment = useApprovePayment();
+	const rejectPayment = useRejectPayment();
+	const { data: viewerAccess } = useViewerAccess();
+	const viewerId = viewerAccess?.user.id;
+	const viewerIsSuperAdmin = viewerAccess?.permissions.includes("*") ?? false;
 	const confirmBank = useConfirmBankTransfer();
 	const clearCheque = useClearCheque();
 	const returnCheque = useReturnCheque();
@@ -188,7 +212,11 @@ export function PaymentVerificationPage() {
 	);
 
 	const activeMutation =
-		dialog?.action === "confirm-bank"
+		dialog?.action === "approve"
+			? approvePayment
+			: dialog?.action === "reject"
+				? rejectPayment
+				: dialog?.action === "confirm-bank"
 			? confirmBank
 			: dialog?.action === "clear-cheque"
 				? clearCheque
@@ -223,6 +251,19 @@ export function PaymentVerificationPage() {
 
 		try {
 			switch (dialog.action) {
+				case "approve":
+					await approvePayment.mutateAsync({
+						paymentId,
+						effectiveDate: new Date(effectiveDate),
+					});
+					break;
+				case "reject":
+					await rejectPayment.mutateAsync({
+						paymentId,
+						reason,
+						paymentDueDate: dueDate,
+					});
+					break;
 				case "confirm-bank":
 					await confirmBank.mutateAsync({
 						paymentId,
@@ -268,10 +309,12 @@ export function PaymentVerificationPage() {
 	}
 
 	const needsEffectiveDate =
+		dialog?.action === "approve" ||
 		dialog?.action === "confirm-bank" ||
 		dialog?.action === "clear-cheque" ||
 		dialog?.action === "reverse";
 	const needsReason =
+		dialog?.action === "reject" ||
 		dialog?.action === "return-cheque" ||
 		dialog?.action === "cancel-bank" ||
 		dialog?.action === "reverse";
@@ -281,7 +324,8 @@ export function PaymentVerificationPage() {
 		(!needsReason || reason.trim().length >= 3);
 
 	return (
-		<div className="flex min-h-full flex-col gap-6">
+		// Inline-size containment keeps wide payment tables from stretching the page; they scroll instead.
+		<div className="flex min-h-full flex-col gap-6 [contain:inline-size]">
 			<header className="flex flex-col gap-4 border-b pb-6 lg:flex-row lg:items-end lg:justify-between">
 				<div className="flex max-w-2xl flex-col gap-2">
 					<div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
@@ -289,11 +333,12 @@ export function PaymentVerificationPage() {
 						Finance control desk
 					</div>
 					<h1 className="text-3xl font-bold tracking-tight">
-						Payment Verification
+						Income Approvals
 					</h1>
 					<p className="text-muted-foreground">
-						Check bank transfers and cheques before they reduce an
-						invoice&apos;s Outstanding Amount.
+						Every amount that comes in waits here: customer payments in any
+						form, by-product sales and supplier refunds. Nothing counts until
+						it is approved, and nobody approves what they recorded themselves.
 					</p>
 				</div>
 				<Button
@@ -315,8 +360,8 @@ export function PaymentVerificationPage() {
 				<CardHeader className="border-b">
 					<CardTitle>
 						{view === "pending"
-							? "Payments waiting for review"
-							: "Payment history"}
+							? "Customer payments waiting for approval"
+							: "Customer payment history"}
 					</CardTitle>
 					<CardDescription>
 						{view === "pending"
@@ -340,7 +385,7 @@ export function PaymentVerificationPage() {
 						<TabsList aria-label="Payment verification views">
 							<TabsTrigger value="pending">
 								<HugeiconsIcon icon={Clock01Icon} strokeWidth={2} />
-								Pending Verification
+								Waiting for Approval
 							</TabsTrigger>
 							<TabsTrigger value="history">
 								<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} />
@@ -386,7 +431,7 @@ export function PaymentVerificationPage() {
 								</EmptyTitle>
 								<EmptyDescription>
 									{view === "pending"
-										? "New bank transfers and cheques will appear here."
+										? "New customer payments will appear here."
 										: "Completed payment decisions will appear here."}
 								</EmptyDescription>
 							</EmptyHeader>
@@ -399,7 +444,8 @@ export function PaymentVerificationPage() {
 									<TableHead>Method</TableHead>
 									<TableHead>Payment details</TableHead>
 									<TableHead>Date recorded</TableHead>
-									<TableHead>Status</TableHead>
+									{/* Everything on the waiting view has the same status. */}
+									{view === "history" && <TableHead>Status</TableHead>}
 									<TableHead className="text-right">Amount</TableHead>
 									<TableHead className="text-right">Action</TableHead>
 								</TableRow>
@@ -429,6 +475,9 @@ export function PaymentVerificationPage() {
 													<span>Reference: {payment.reference}</span>
 												)}
 												<span className="text-muted-foreground">
+													Recorded by {payment.recordedBy?.name ?? "Unknown"}
+												</span>
+												<span className="text-muted-foreground">
 													Account: {payment.method === "customer_credit" ? "Customer Store Credit" : payment.method === "expense_offset" ? "Salary Offset" : (payment.wallet?.name ?? "Not available")}
 												</span>
 											</div>
@@ -444,17 +493,48 @@ export function PaymentVerificationPage() {
 												)}
 											</div>
 										</TableCell>
-										<TableCell>
-											<Badge variant={statusVariant(payment.status)}>
-												{statusLabel(payment.status)}
-											</Badge>
-										</TableCell>
+										{view === "history" && (
+											<TableCell>
+												<Badge variant={statusVariant(payment.status)}>
+													{statusLabel(payment.status)}
+												</Badge>
+											</TableCell>
+										)}
 										<TableCell className="text-right font-semibold tabular-nums">
 											{formatPKRPrecise(payment.amount)}
 										</TableCell>
 										<TableCell>
-											<div className="flex justify-end gap-2">
+											<div className="flex flex-col items-end gap-2 2xl:flex-row 2xl:justify-end">
 												{payment.status === "pending" &&
+													payment.recordedById === viewerId &&
+													!viewerIsSuperAdmin ? (
+														<span className="text-xs text-muted-foreground">
+															You recorded this
+														</span>
+													) : null}
+												{payment.status === "pending" &&
+													(payment.recordedById !== viewerId || viewerIsSuperAdmin) &&
+													(payment.method === "cash" ||
+														payment.method === "expense_offset" ||
+														payment.method === "customer_credit") && (
+														<>
+															<Button
+																size="sm"
+																onClick={() => openDialog("approve", payment)}
+															>
+																Approve
+															</Button>
+															<Button
+																size="sm"
+																variant="outline"
+																onClick={() => openDialog("reject", payment)}
+															>
+																Reject
+															</Button>
+														</>
+													)}
+												{payment.status === "pending" &&
+													(payment.recordedById !== viewerId || viewerIsSuperAdmin) &&
 													payment.method === "bank_transfer" && (
 														<>
 															<Button
@@ -477,6 +557,7 @@ export function PaymentVerificationPage() {
 														</>
 													)}
 												{payment.status === "pending" &&
+													(payment.recordedById !== viewerId || viewerIsSuperAdmin) &&
 													payment.method === "cheque" && (
 														<>
 															<Button
@@ -550,6 +631,8 @@ export function PaymentVerificationPage() {
 					</CardFooter>
 				)}
 			</Card>
+
+			<IncomingReceiptsCard />
 
 			<Dialog
 				open={Boolean(dialog)}

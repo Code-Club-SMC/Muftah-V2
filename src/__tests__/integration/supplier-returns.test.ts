@@ -4,6 +4,8 @@ import { purchaseRecords, supplierPayments, wallets } from "@/db";
 import { supplierCreditMovements, supplierReturns } from "@/db/schemas/supplier-schema";
 import type { Tx } from "@/lib/inventory/material-lots.server";
 import { applySupplierCredit, assertPurchaseHasNoActiveReturn, cancelSupplierReturn, completeSupplierReturn, dispatchSupplierReturn, listSupplierReturns, previewDebitNote, requestSupplierReturn, restoreCreditUsedOnPurchase, returnableForPurchase, supplierCreditBalance, voidSupplierReturn } from "@/lib/suppliers/supplier-returns.server";
+import { incomingReceipts } from "@/db/schemas/finance-schema";
+import { approveIncomingReceipt, rejectIncomingReceipt } from "@/server-functions/finance/incoming-receipts.server";
 import { supplierReturnFixture } from "./supplier-return-fixture";
 import { withRollback } from "./with-rollback";
 
@@ -119,9 +121,34 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("supplier returns: debit note", 
     const [cash] = await tx.insert(wallets).values({ id: `w-${created.id}`, name: "Cash in Hand", type: "cash", balance: "1000" }).returning();
     const done = await completeSupplierReturn(tx, { returnId: created.id, cashBack: "2000", refundWalletId: cash.id }, actor.id);
     expect(done).toMatchObject({ applied: "0.00", refund: "2000.00", credit: "3000.00" });
-    const [w] = await tx.select().from(wallets).where(eq(wallets.id, cash.id));
-    expect(w.balance).toBe("3000.00");
     expect(await supplierCreditBalance(tx, supplier.id)).toBe("3000.00");
+
+    // The cash back waits for approval before it reaches the account.
+    const balance = async () => (await tx.select().from(wallets).where(eq(wallets.id, cash.id)))[0].balance;
+    expect(await balance()).toBe("1000.00");
+    const [receipt] = await tx.select().from(incomingReceipts).where(eq(incomingReceipts.referenceId, created.id));
+    expect(receipt).toMatchObject({ kind: "supplier_return_refund", status: "pending", amount: "2000.00" });
+    await expect(approveIncomingReceipt(tx, receipt.id, { id: actor.id, isSuperAdmin: false })).rejects.toThrow("recorded yourself");
+
+    await approveIncomingReceipt(tx, receipt.id, { id: actor.id, isSuperAdmin: true });
+    expect(await balance()).toBe("3000.00");
+    const [row] = await tx.select().from(supplierReturns).where(eq(supplierReturns.id, created.id));
+    expect(row.refundTransactionId).not.toBeNull();
+  }));
+
+  it("keeps rejected cash back as supplier credit", () => withRollback(async (tx) => {
+    const { actor, supplier, created } = await dispatched(tx, "50000");
+    const [cash] = await tx.insert(wallets).values({ id: `w-${created.id}`, name: "Cash in Hand", type: "cash", balance: "1000" }).returning();
+    await completeSupplierReturn(tx, { returnId: created.id, cashBack: "2000", refundWalletId: cash.id }, actor.id);
+    const [receipt] = await tx.select().from(incomingReceipts).where(eq(incomingReceipts.referenceId, created.id));
+
+    await rejectIncomingReceipt(tx, receipt.id, { id: actor.id, isSuperAdmin: true }, "Supplier never paid");
+
+    const [w] = await tx.select().from(wallets).where(eq(wallets.id, cash.id));
+    expect(w.balance).toBe("1000.00");
+    expect(await supplierCreditBalance(tx, supplier.id)).toBe("5000.00");
+    const [row] = await tx.select().from(supplierReturns).where(eq(supplierReturns.id, created.id));
+    expect(row).toMatchObject({ refundAmount: "0.00", refundWalletId: null, supplierCreditAmount: "5000.00" });
   }));
 
   it("needs an account for cash back and refuses more than the leftover", () => withRollback(async (tx) => {
@@ -148,6 +175,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("supplier returns: void", () => 
     await dispatchSupplierReturn(tx, { returnId: created.id }, f.actor.id);
     await completeSupplierReturn(tx, { returnId: created.id, cashBack: "1000", refundWalletId: cash.id }, f.actor.id);
     // applied 2000, cash 1000, credit 2000
+    const [receipt] = await tx.select().from(incomingReceipts).where(eq(incomingReceipts.referenceId, created.id));
+    await approveIncomingReceipt(tx, receipt.id, { id: f.actor.id, isSuperAdmin: true });
 
     const result = await voidSupplierReturn(tx, { returnId: created.id, reason: "Supplier rejected the goods" }, f.actor.id);
     expect(result.refundTakenBack).toBe("1000.00");
@@ -159,6 +188,24 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("supplier returns: void", () => 
     expect(await supplierCreditBalance(tx, f.supplier.id)).toBe("0.00");
     const [row] = await tx.select().from(supplierReturns).where(eq(supplierReturns.id, created.id));
     expect(row.status).toBe("voided");
+  }));
+
+  it("voids a return whose cash back is still waiting without touching the account", () => withRollback(async (tx) => {
+    const f = await supplierReturnFixture(tx);
+    const purchase = await f.buy("100", "50000");
+    await tx.update(purchaseRecords).set({ paidAmount: "48000" }).where(eq(purchaseRecords.id, purchase.id));
+    const [cash] = await tx.insert(wallets).values({ id: `w-${purchase.id}`, name: "Cash in Hand", type: "cash", balance: "0" }).returning();
+    const created = await requestSupplierReturn(tx, { purchaseId: purchase.id, quantity: "10", reason: "Wet" }, f.actor.id);
+    await dispatchSupplierReturn(tx, { returnId: created.id }, f.actor.id);
+    await completeSupplierReturn(tx, { returnId: created.id, cashBack: "1000", refundWalletId: cash.id }, f.actor.id);
+
+    const result = await voidSupplierReturn(tx, { returnId: created.id, reason: "Entered by mistake" }, f.actor.id);
+
+    expect(result.refundTakenBack).toBe("0.00");
+    const [w] = await tx.select().from(wallets).where(eq(wallets.id, cash.id));
+    expect(w.balance).toBe("0.00");
+    const [receipt] = await tx.select().from(incomingReceipts).where(eq(incomingReceipts.referenceId, created.id));
+    expect(receipt.status).toBe("cancelled");
   }));
 
   it("refuses when the credit was already spent", () => withRollback(async (tx) => {

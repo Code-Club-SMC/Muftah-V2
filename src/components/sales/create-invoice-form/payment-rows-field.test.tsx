@@ -42,11 +42,12 @@ describe("invoice payment rows", () => {
 			}),
 		]);
 
+		// New payments of every method wait for approval.
 		expect(result).toEqual({
 			invoiceTotal: 1_000,
-			paidAmount: 250,
-			pendingAmount: 500,
-			outstandingAmount: 750,
+			paidAmount: 0,
+			pendingAmount: 750,
+			outstandingAmount: 1_000,
 			payLaterAmount: 250,
 			overAllocatedAmount: 0,
 		});
@@ -94,60 +95,39 @@ describe("invoice payment rows", () => {
 
 		expect(result).toEqual({
 			invoiceTotal: 1_000,
-			paidAmount: 300,
-			pendingAmount: 400,
-			outstandingAmount: 700,
+			paidAmount: 0,
+			pendingAmount: 700,
+			outstandingAmount: 1_000,
 			payLaterAmount: 300,
 			overAllocatedAmount: 0,
 		});
 	});
 
-	it("calculates breakdown with digital wallet treated as paid when instantVerify is true", () => {
-		const result = calculatePaymentBreakdown(1_000, [
-			payment("cash", 300),
-			payment("digital_wallet", 400, {
-				reference: "TID-9876",
-				digitalProvider: "EasyPaisa",
-				senderMobileNumber: "03001234567",
-				instantVerify: true,
-			}),
-		]);
-
-		expect(result).toEqual({
-			invoiceTotal: 1_000,
-			paidAmount: 700,
-			pendingAmount: 0,
-			outstandingAmount: 300,
-			payLaterAmount: 300,
-			overAllocatedAmount: 0,
-		});
-	});
-
-	it("treats customer_credit as immediately paid with zero pending amount", () => {
+	it("keeps customer_credit waiting for approval", () => {
 		const result = calculatePaymentBreakdown(1_000, [
 			payment("customer_credit", 400),
 		]);
 
 		expect(result).toEqual({
 			invoiceTotal: 1_000,
-			paidAmount: 400,
-			pendingAmount: 0,
-			outstandingAmount: 600,
+			paidAmount: 0,
+			pendingAmount: 400,
+			outstandingAmount: 1_000,
 			payLaterAmount: 600,
 			overAllocatedAmount: 0,
 		});
 	});
 
-	it("treats expense_offset as immediately paid with zero pending amount", () => {
+	it("keeps expense_offset waiting for approval", () => {
 		const result = calculatePaymentBreakdown(1_000, [
 			payment("expense_offset", 300),
 		]);
 
 		expect(result).toEqual({
 			invoiceTotal: 1_000,
-			paidAmount: 300,
-			pendingAmount: 0,
-			outstandingAmount: 700,
+			paidAmount: 0,
+			pendingAmount: 300,
+			outstandingAmount: 1_000,
 			payLaterAmount: 700,
 			overAllocatedAmount: 0,
 		});
@@ -166,14 +146,14 @@ describe("invoice payment rows", () => {
 		expect(source).toContain("senderAccountNumber");
 		expect(source).toContain("digitalProvider");
 		expect(source).toContain("senderMobileNumber");
-		expect(source).toContain("instantVerify");
+		expect(source).not.toContain("instantVerify");
 		expect(source).toContain('payment.method === "cash" ? "cash" : "bank"');
 		expect(source).toContain("field.pushValue(blankPayment())");
 		expect(source).toContain("field.removeValue(index)");
 		expect(source).toContain("disabled={rowReadOnly}");
 		expect(settlement).toContain('name="paymentDueDate"');
 		expect(settlement).toContain("breakdown.payLaterAmount > 0");
-		expect(settlement).toContain("Pending Verification");
+		expect(settlement).toContain("Waiting for Approval");
 		expect(settlement).toContain("Outstanding Amount");
 		expect(settlement).toContain("Apply Store Credit");
 	});

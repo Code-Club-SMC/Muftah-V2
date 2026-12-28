@@ -86,7 +86,7 @@ async function computePeriodMetrics(
     db
       .select({ total: sql<string>`coalesce(sum(${expenses.amount}), 0)` })
       .from(expenses)
-      .where(and(gte(expenses.createdAt, rangeStart), lte(expenses.createdAt, rangeEnd), isNull(expenses.voidedAt)))
+      .where(and(gte(expenses.createdAt, rangeStart), lte(expenses.createdAt, rangeEnd), isNull(expenses.voidedAt), eq(expenses.status, "approved")))
       .then((r) => r[0]),
 
     db.query.payrolls.findMany({
@@ -260,7 +260,7 @@ export const getDashboardStatsFn = createServerFn()
           total: sql<string>`coalesce(sum(${expenses.amount}), 0)`,
         })
         .from(expenses)
-        .where(and(gte(expenses.createdAt, chartWindowStart), lte(expenses.createdAt, rangeEnd), isNull(expenses.voidedAt)))
+        .where(and(gte(expenses.createdAt, chartWindowStart), lte(expenses.createdAt, rangeEnd), isNull(expenses.voidedAt), eq(expenses.status, "approved")))
         .groupBy(sql`date_trunc('month', ${expenses.createdAt})`)
         .orderBy(sql`date_trunc('month', ${expenses.createdAt})`),
 

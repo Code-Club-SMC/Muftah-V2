@@ -6,6 +6,8 @@ import { deletePurchaseRecordFn } from "@/server-functions/suppliers/delete-purc
 import { deleteSupplierFn } from "@/server-functions/suppliers/delete-supplier-fn";
 import { getPurchaseEditStateFn } from "@/server-functions/suppliers/get-purchase-edit-state-fn";
 import { expenseFixture } from "./expense-fixture";
+import { incomingReceipts } from "@/db/schemas/finance-schema";
+import { approveIncomingReceipt, rejectIncomingReceipt } from "@/server-functions/finance/incoming-receipts.server";
 import { takeLotPicks } from "@/lib/inventory/material-lots.server";
 import { PURCHASE_LOCKED_MESSAGE } from "@/lib/inventory/material-lots";
 import { updatePurchaseRecordFn } from "@/server-functions/suppliers/update-purchase-record-fn";
@@ -22,7 +24,7 @@ vi.mock("@tanstack/react-start", () => ({ createServerFn: () => {
   };
   return builder;
 } }));
-vi.mock("@/lib/middlewares", () => ({ requireInventoryManageMiddleware: {}, requireSuppliersManageMiddleware: {} }));
+vi.mock("@/lib/middlewares", () => ({ requireInventoryManageMiddleware: {}, requireSuppliersManageMiddleware: {}, requirePaymentVerificationMiddleware: {} }));
 
 const warehouseValues = { address: "Test", city: "Test", state: "Test", latitude: "0", longitude: "0", type: "factory_floor" };
 
@@ -45,7 +47,14 @@ async function fixture() {
   const payments = (id: string) => db.select().from(supplierPayments).where(eq(supplierPayments.purchaseId, id));
   const stock = async (lotId: string) => (await db.select().from(materialLotStock).where(and(eq(materialLotStock.lotId, lotId), eq(materialLotStock.warehouseId, floor.id))))[0].quantity;
   const activityLogs = (entityId: string) => db.select().from(systemActivityLog).where(eq(systemActivityLog.entityId, entityId));
-  return { ...f, floor, supplier, soda, buy, remove, state, walletExpenses, refunds, record, payments, stock, activityLogs };
+  // The refund of a deleted purchase waits for approval; a manager decides on it.
+  const refundReceipt = async (purchaseId: string) =>
+    (await db.select().from(incomingReceipts).where(eq(incomingReceipts.referenceId, purchaseId)))[0];
+  const approveRefund = async (purchaseId: string) =>
+    db.transaction(async (tx) => approveIncomingReceipt(tx, (await refundReceipt(purchaseId)).id, { id: f.approver.id, isSuperAdmin: false }));
+  const rejectRefund = async (purchaseId: string) =>
+    db.transaction(async (tx) => rejectIncomingReceipt(tx, (await refundReceipt(purchaseId)).id, { id: f.approver.id, isSuperAdmin: false }, "Never received"));
+  return { ...f, refundReceipt, approveRefund, rejectRefund, floor, supplier, soda, buy, remove, state, walletExpenses, refunds, record, payments, stock, activityLogs };
 }
 
 describe.skipIf(!process.env.TEST_DATABASE_URL)("deleting unused purchases and suppliers with audit logs", () => {
@@ -62,6 +71,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("deleting unused purchases and s
     });
 
     await f.remove(purchase.id);
+    expect(await f.balanceOf(f.cash.id)).toBe("13000.00");
+    await f.approveRefund(purchase.id);
 
     expect(await f.balanceOf(f.cash.id)).toBe("20000.00");
     expect(await f.refunds(f.cash.id)).toMatchObject([{ type: "credit", amount: "7000.00", referenceId: purchase.id }]);
@@ -102,6 +113,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("deleting unused purchases and s
     const purchase = await f.buy("7000", "100", f.cash.id);
 
     await f.remove(purchase.id, { refundWalletId: f.bank.id, refundAmount: "6500" });
+    expect(await f.balanceOf(f.bank.id)).toBe("50000.00");
+    expect(await f.refundReceipt(purchase.id)).toMatchObject({ kind: "purchase_delete_refund", status: "pending", amount: "6500.00" });
+    await f.approveRefund(purchase.id);
 
     expect(await f.balanceOf(f.bank.id)).toBe("56500.00");
     expect(await f.balanceOf(f.cash.id)).toBe("13000.00");
@@ -113,6 +127,19 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("deleting unused purchases and s
     expect(live[0]).toMatchObject({ amount: "500.00", category: "Supplier Purchase" });
     expect(await f.record(purchase.id)).toBeUndefined();
     expect(await f.payments(purchase.id)).toHaveLength(0);
+  });
+
+  it("records a rejected refund as a purchase loss and leaves the account alone", async () => {
+    const f = await fixture();
+    const purchase = await f.buy("7000", "100", f.cash.id);
+
+    await f.remove(purchase.id);
+    await f.rejectRefund(purchase.id);
+
+    expect(await f.balanceOf(f.cash.id)).toBe("13000.00");
+    expect(await f.refunds(f.cash.id)).toHaveLength(0);
+    const loss = (await f.walletExpenses(f.cash.id)).filter((row) => !row.voidedAt);
+    expect(loss).toMatchObject([{ amount: "7000.00", category: "Supplier Purchase", status: "approved" }]);
   });
 
   it("allows no refund at all, keeping the whole amount as an expense", async () => {
@@ -201,6 +228,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("deleting unused purchases and s
     const f = await fixture();
     const purchase = await f.buy("7000", "100", f.cash.id);
     await f.remove(purchase.id);
+    await f.approveRefund(purchase.id);
     await expect(updatePurchaseRecordFn({ data: { id: purchase.id, cost: "8000" }, context: f.context } as never)).rejects.toThrow("Purchase record not found");
     await expect(f.state(purchase.id)).rejects.toThrow("Purchase record not found");
     await expect(addPaymentFn({ data: { supplierId: f.supplier.id, purchaseId: purchase.id, amount: "1", walletId: f.cash.id }, context: f.context } as never)).rejects.toThrow("Purchase record not found");

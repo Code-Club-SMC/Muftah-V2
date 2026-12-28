@@ -38,6 +38,7 @@ import { ExpenseMonthSummary } from "./expense-month-summary";
 import { ExpenseReminders } from "./expense-reminders";
 import { ExpenseTemplateDialog, type TemplateSource } from "./expense-template-dialog";
 import { ExpenseTemplatesSheet } from "./expense-templates-sheet";
+import { ExpenseStatusBadge } from "./expense-status-badge";
 import { VoidExpenseDialog } from "./void-expense-dialog";
 
 const LIMIT = 60;
@@ -263,7 +264,7 @@ export const ExpensesContainer = () => {
                   <TableRow
                     key={expense.id}
                     tabIndex={0}
-                    className={cn("cursor-pointer", isVoided && "opacity-60")}
+                    className={cn("cursor-pointer", (isVoided || expense.status === "rejected") && "opacity-60")}
                     onClick={() => setDetail(expense)}
                     onKeyDown={(event) => {
                       if (event.key === "Enter") setDetail(expense);
@@ -286,6 +287,7 @@ export const ExpensesContainer = () => {
                               Auto
                             </Badge>
                           ) : null}
+                          <ExpenseStatusBadge expense={expense} />
                         </span>
                         {note ? <span className="text-xs text-muted-foreground wrap-break-word">{note}</span> : null}
                       </div>

@@ -64,7 +64,9 @@ export function VoidExpenseDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Void this expense?</AlertDialogTitle>
           <AlertDialogDescription>
-            {`${formatRupees(shown.amount)} goes back to ${shown.wallet?.name ?? "its account"} today. The expense stays in the list, struck through. This cannot be undone.`}
+            {shown.status === "approved"
+              ? `${formatRupees(shown.amount)} goes back to ${shown.wallet?.name ?? "its account"} today. The expense stays in the list, struck through. This cannot be undone.`
+              : "It was never approved, so no money was taken. The expense stays in the list, struck through. This cannot be undone."}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <div className="space-y-2">

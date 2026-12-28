@@ -55,6 +55,7 @@ describe("customer-credit-fn & settlement server contracts", () => {
     expect(settlement).toContain("reclaimInvoiceReturnCreditForPaymentReversal");
     expect(settlement).not.toContain('throw new Error("Returned Amount cannot exceed invoice total")');
 
-    expect(posting).toContain('payment.method === "customer_credit"');
+    // Every payment, store credit included, waits for approval when the invoice posts.
+    expect(posting).toContain('status: "pending" as const');
   });
 });

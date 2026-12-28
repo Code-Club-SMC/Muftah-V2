@@ -6,10 +6,12 @@ import {
 } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
+	approvePaymentFn,
 	cancelBankTransferFn,
 	clearChequeFn,
 	confirmBankTransferFn,
 	getPendingPaymentVerificationFn,
+	rejectPaymentFn,
 	returnChequeFn,
 	reversePaymentFn,
 } from "@/server-functions/sales/payment-settlement-fn";
@@ -125,6 +127,40 @@ export function useReturnCheque() {
 		},
 		onError: (error) =>
 			toast.error(errorMessage(error, "Could not return cheque")),
+	});
+}
+
+/** Approve a waiting cash payment, expense offset or use of store credit. */
+export function useApprovePayment() {
+	const invalidate = useSettlementInvalidation();
+	return useMutation({
+		mutationKey: ["payment-settlement", "approve"],
+		mutationFn: (data: { paymentId: string; effectiveDate: Date }) =>
+			approvePaymentFn({ data }),
+		onSuccess: async () => {
+			toast.success("Payment approved");
+			await invalidate();
+		},
+		onError: (error) =>
+			toast.error(errorMessage(error, "Could not approve payment")),
+	});
+}
+
+export function useRejectPayment() {
+	const invalidate = useSettlementInvalidation();
+	return useMutation({
+		mutationKey: ["payment-settlement", "reject"],
+		mutationFn: (data: {
+			paymentId: string;
+			reason: string;
+			paymentDueDate?: Date;
+		}) => rejectPaymentFn({ data }),
+		onSuccess: async () => {
+			toast.success("Payment rejected");
+			await invalidate();
+		},
+		onError: (error) =>
+			toast.error(errorMessage(error, "Could not reject payment")),
 	});
 }
 

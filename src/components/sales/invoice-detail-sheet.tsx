@@ -400,7 +400,7 @@ const InvoiceDetailContent = ({
         {[
           ["Total Amount", total],
           ["Paid Amount", paidAmount],
-          ["Pending Verification", pendingAmount],
+          ["Waiting for Approval", pendingAmount],
           ["Outstanding Amount", outstandingAmount],
         ].map(([label, value]) => (
           <div key={label} className="bg-card p-3 text-center">
@@ -702,7 +702,7 @@ function paymentMethodLabel(method: string, expenseType?: string | null) {
 }
 
 function paymentStatusLabel(status: string) {
-  if (status === "pending") return "Pending Verification";
+  if (status === "pending") return "Waiting for Approval";
   if (status === "returned") return "Cheque Returned";
   return status.charAt(0).toUpperCase() + status.slice(1);
 }

@@ -5,6 +5,7 @@ import {
   discountRules,
   entityRecipeRates,
   orders,
+  payments,
   priceChangeLog,
   slipRecords,
 } from "@/db/schemas/sales-erp-schema";
@@ -984,27 +985,24 @@ export async function postInvoice(
   const settlementPreview = calculateSettlement(
     totalPayable,
     [
+      // Every payment, freight included, waits for approval when the invoice posts.
       ...(freightPaid > 0
-        ? [{ amount: freightPaid, method: "expense_offset" as const, status: "confirmed" as const }]
+        ? [{ amount: freightPaid, method: "expense_offset" as const, status: "pending" as const }]
         : []),
       ...data.payments.map((payment) => ({
-      amount: payment.amount,
-      method: payment.method,
-      status:
-        payment.method === "cash" ||
-        payment.method === "expense_offset" ||
-        payment.method === "customer_credit" ||
-        payment.instantVerify
-          ? ("confirmed" as const)
-          : ("pending" as const),
+        amount: payment.amount,
+        method: payment.method,
+        status: "pending" as const,
       })),
     ],
   );
   assertSettlementDueDate(settlementPreview, data.paymentDueDate);
 
   // ── Outstanding-limit and hold enforcement ────────────────────────────
+  // Money handed over with the invoice (waiting for approval) is not credit; only the part to
+  // be paid later counts against the customer's limit.
   if (
-    settlementPreview.outstandingAmount > 0 &&
+    settlementPreview.payLaterAmount > 0 &&
     input.creditPolicy === "block"
   ) {
     const customerRecord = await tx.query.customers.findFirst({
@@ -1022,16 +1020,24 @@ export async function postInvoice(
           `Customer "${customerRecord.name}" is on payment hold. New outstanding invoices are blocked.`,
         );
       }
-      const currentOutstanding = Number(customerRecord.outstandingAmount) || 0;
+      // Payments already handed over but still waiting for approval are not owed.
+      const [waiting] = await tx
+        .select({ total: sql<string>`coalesce(sum(${payments.amount}), 0)` })
+        .from(payments)
+        .where(and(eq(payments.customerId, customerId), eq(payments.status, "pending")));
+      const currentOutstanding = Math.max(
+        0,
+        (Number(customerRecord.outstandingAmount) || 0) - Number(waiting?.total ?? 0),
+      );
       const creditLimit = Number(customerRecord.creditLimit) || 0;
       if (
         creditLimit > 0 &&
-        currentOutstanding + settlementPreview.outstandingAmount > creditLimit
+        currentOutstanding + settlementPreview.payLaterAmount > creditLimit
       ) {
         throw new Error(
           `Outstanding limit exceeded for "${customerRecord.name}". ` +
             `Limit: PKR ${creditLimit.toFixed(2)}, Current outstanding: PKR ${currentOutstanding.toFixed(2)}, ` +
-            `This invoice outstanding amount: PKR ${settlementPreview.outstandingAmount.toFixed(2)}.`,
+            `This invoice outstanding amount: PKR ${settlementPreview.payLaterAmount.toFixed(2)}.`,
         );
       }
     }

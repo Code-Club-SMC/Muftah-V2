@@ -42,7 +42,6 @@ export type PaymentInput = {
 	chequeDate: string;
 	paymentDate: string;
 	notes?: string;
-	instantVerify?: boolean;
 	sourceRecordId?: string;
 	expenseType?: string;
 	expenseEmployeeId?: string;
@@ -73,7 +72,6 @@ export function blankPayment(
 		chequeDate: "",
 		paymentDate: format(new Date(), "yyyy-MM-dd'T'HH:mm"),
 		notes: "",
-		instantVerify: false,
 		expenseType: "",
 		expenseEmployeeId: "",
 	};
@@ -121,18 +119,10 @@ export function calculatePaymentBreakdown(
 	alreadyPaid = 0,
 ) {
 	const invoiceTotal = Number(Math.max(0, total).toFixed(2));
-	const countsAsPaid = (payment: PaymentInput) =>
-		payment.status
-			? payment.status === "confirmed"
-			: payment.method === "cash" ||
-				payment.method === "expense_offset" ||
-				payment.method === "customer_credit" ||
-				Boolean(payment.instantVerify);
+	// A new payment waits for approval whatever its method; saved ones keep their status.
+	const countsAsPaid = (payment: PaymentInput) => payment.status === "confirmed";
 	const countsAsPending = (payment: PaymentInput) =>
-		payment.status
-			? payment.status === "pending"
-			: !["cash", "expense_offset", "customer_credit"].includes(payment.method) &&
-				!payment.instantVerify;
+		payment.status ? payment.status === "pending" : true;
 	const paidAmount = Number(
 		payments
 			.filter(countsAsPaid)
@@ -210,7 +200,6 @@ export function PaymentRowsField({
 		form.setFieldValue(`payments[${index}].chequeBank`, "");
 		form.setFieldValue(`payments[${index}].chequeDate`, "");
 		form.setFieldValue(`payments[${index}].notes`, "");
-		form.setFieldValue(`payments[${index}].instantVerify`, false);
 		form.setFieldValue(`payments[${index}].expenseType`, method === "expense_offset" ? "salesman_salary" : "");
 		form.setFieldValue(`payments[${index}].expenseEmployeeId`, "");
 	}
@@ -283,17 +272,15 @@ export function PaymentRowsField({
 												}
 											>
 												{payment.status === "pending"
-													? "Pending Verification"
+													? "Waiting for approval"
 													: payment.status === "returned"
 														? "Cheque Returned"
 														: payment.status[0].toUpperCase() +
 															payment.status.slice(1)}
 											</Badge>
-										) : !["cash", "expense_offset", "customer_credit"].includes(payment.method) ? (
-											<Badge variant="secondary">Pending Verification</Badge>
-										) : payment.method === "customer_credit" ? (
-											<Badge variant="default">Instant Credit</Badge>
-										) : null}
+										) : (
+											<Badge variant="secondary">Waits for approval</Badge>
+										)}
 									{!rowReadOnly && (
 										<Button
 											type="button"
@@ -687,34 +674,6 @@ export function PaymentRowsField({
 									</form.Field>
 								)}
 
-								{!["cash", "expense_offset", "customer_credit"].includes(payment.method) && !rowReadOnly && (
-									<div className="flex items-start gap-2.5 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3 dark:border-emerald-500/30 dark:bg-emerald-950/10">
-										<input
-											type="checkbox"
-											id={`instant-verify-${index}`}
-											checked={Boolean(payment.instantVerify)}
-											onChange={(e) =>
-												form.setFieldValue(
-													`payments[${index}].instantVerify`,
-													e.target.checked,
-												)
-											}
-											className="mt-0.5 size-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-										/>
-										<label
-											htmlFor={`instant-verify-${index}`}
-											className="flex flex-col cursor-pointer text-xs"
-										>
-											<span className="font-semibold text-emerald-900 dark:text-emerald-300 flex items-center gap-1.5">
-												<CheckCircle2 className="size-3.5 text-emerald-600" />
-												Instant Verification (Confirmed in Bank / Account)
-											</span>
-											<span className="text-muted-foreground mt-0.5">
-												Funds already verified received in company account. Skips the finance verification queue and settles the invoice immediately.
-											</span>
-										</label>
-									</div>
-								)}
 							</div>
 						);
 					})}

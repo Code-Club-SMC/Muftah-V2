@@ -24,16 +24,21 @@ vi.mock("@/lib/middlewares", () => ({
   requireFinanceViewMiddleware: {},
   requireReportsViewMiddleware: {},
   requireSuperAdminMiddleware: {},
+  requireExpenseApproveMiddleware: {},
+  requireExpenseListMiddleware: {},
 }));
 vi.mock("@/lib/activity-logger.server", () => ({ logActivityQuiet: vi.fn() }));
 
 describe.skipIf(!process.env.TEST_DATABASE_URL)("expense totals", () => {
-  it("leave voided expenses out", async () => {
+  it("leave voided and unapproved expenses out", async () => {
     const f = await expenseFixture();
     const record = async (amount: number) =>
       (await createExpenseFn({ data: { categoryId: f.fuel.id, amount, walletId: f.cash.id, expenseDate: EXPENSE_DAY }, context: f.context } as never)) as { id: string };
     const kept = await record(1000);
     const mistake = await record(2000);
+    const waiting = await record(4000);
+    await f.approve(kept.id);
+    await f.approve(mistake.id);
     await voidExpenseFn({ data: { expenseId: mistake.id, reason: "Entered twice" }, context: f.context } as never);
 
     const kpis = (await getExpensesKpisFn({ data: { categoryId: f.fuel.id }, context: f.context } as never)) as ExpenseKpis;
@@ -45,5 +50,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("expense totals", () => {
     const ids = report.financeExpenses.map((row) => row.expenseId);
     expect(ids).toContain(kept.id);
     expect(ids).not.toContain(mistake.id);
+    // Not approved yet: in no total.
+    expect(ids).not.toContain(waiting.id);
   });
 });

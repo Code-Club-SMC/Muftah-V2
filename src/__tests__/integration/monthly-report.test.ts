@@ -57,8 +57,13 @@ async function invoice(tx: Tx, s: Seeded, total: number, day = "2090-10-10", dat
   return row;
 }
 
-const pay = (tx: Tx, s: Seeded, invoiceId: string, payment: Record<string, unknown>) =>
-  createInitialPayments(tx, { invoiceId, actorId: s.actor.id, source: "invoice_creation", payments: [{ paymentDate: at("2090-10-10"), ...payment } as never] });
+// Every payment waits for approval; cash and store credit are approved on the day, a cheque when it clears.
+const pay = async (tx: Tx, s: Seeded, invoiceId: string, payment: Record<string, unknown>) => {
+  const created = await createInitialPayments(tx, { invoiceId, actorId: s.actor.id, source: "invoice_creation", payments: [{ paymentDate: at("2090-10-10"), ...payment } as never] });
+  if (payment.method === "cheque") return created;
+  return Promise.all(created.map((row) =>
+    confirmPendingPayment(tx, { paymentId: row.id, actorId: s.actor.id, actorIsSuperAdmin: true, effectiveDate: row.paymentDate })));
+};
 
 // The money steps of receiving a return, as the returns screen does them.
 async function receiveReturn(tx: Tx, s: Seeded, invoiceId: string, total: number) {
@@ -122,7 +127,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("monthly report against PostgreS
     await pay(tx, s, inv.id, { method: "cheque", amount: 10_000, walletId: s.bank.id, chequeNumber: "1", chequeBank: "HBL", chequeDate: at("2090-10-10") });
     await receiveReturn(tx, s, inv.id, 4_000);
     const [cheque] = await tx.select().from(payments).where(eq(payments.invoiceId, inv.id));
-    await confirmPendingPayment(tx, { paymentId: cheque.id, actorId: s.actor.id, effectiveDate: at("2090-10-15") });
+    await confirmPendingPayment(tx, { paymentId: cheque.id, actorId: s.actor.id, actorIsSuperAdmin: true, effectiveDate: at("2090-10-15") });
     const r = await report(tx);
     expect(r.value("totalSale")).toBe(6_000);
     expect(r.value("cash")).toBe(6_000);

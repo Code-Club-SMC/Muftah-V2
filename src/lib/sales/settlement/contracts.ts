@@ -42,7 +42,6 @@ export type PaymentInput = {
 	paymentDate: Date;
 	sourceRecordId?: string;
 	notes?: string;
-	instantVerify?: boolean;
 };
 
 export type SettlementPayment = {

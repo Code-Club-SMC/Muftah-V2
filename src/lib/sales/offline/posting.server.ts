@@ -433,7 +433,6 @@ async function postOne(stagedInvoiceId: string, actorId: string) {
               walletId: payment.walletId!,
               reference: payment.reference ?? undefined,
               notes: payment.notes ?? undefined,
-              instantVerify: payment.instantVerify,
               chequeNumber: payment.chequeNumber ?? undefined,
               chequeBank: payment.chequeBank ?? undefined,
               chequeDate: payment.chequeDate ?? undefined,

@@ -1,4 +1,12 @@
 import { randomUUID } from "node:crypto";
+/** Cash waits for approval like every payment; approve the invoice's waiting cash on the day it was paid. */
+async function approveCash(tx: Parameters<Parameters<typeof db.transaction>[0]>[0], actorId: string, invoiceId: string) {
+  const waiting = await tx.select().from(payments).where(eq(payments.invoiceId, invoiceId));
+  for (const row of waiting.filter((p) => p.status === "pending" && p.method === "cash")) {
+    await confirmPendingPayment(tx, { paymentId: row.id, actorId, actorIsSuperAdmin: true, effectiveDate: row.paymentDate });
+  }
+}
+
 import { describe, expect, it, vi } from "vitest";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { db, user, warehouses, products, packagingMaterials, recipes, finishedGoodsStock, cartons, adjustmentLog, customers, invoices, invoiceItems, inventoryAuditLog, wallets, payments, transactions, slipRecords, returnedFinishedGoodsStock } from "@/db";
@@ -13,7 +21,7 @@ import { discountRules, returnedStockMovements, salesmen, salesReturnReasons, sa
 import { transferStockFn } from "@/server-functions/inventory/stock/transfer-stock-fn";
 import { getCartonAvailabilityFn } from "@/server-functions/inventory/get-carton-availability-fn";
 import { completePackagingAllocationCore } from "@/server-functions/manufacturing/packaging/complete-packaging-allocation-core.server";
-import { addPaymentsToInvoice } from "@/server-functions/sales/settlement-service";
+import { addPaymentsToInvoice, confirmPendingPayment } from "@/server-functions/sales/settlement-service";
 import { generateDistributorLedgerFn } from "@/server-functions/sales/ledger-fn";
 import { buildSnapshot, getCompanyReportData, loadContext } from "@/server-functions/reports/profit-loss/company-reporting-core";
 import { createReportDateRange } from "@/server-functions/reports/profit-loss/reporting-math";
@@ -640,6 +648,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("reachable two-phase invoice mut
         await receive(tx, f, 4);
         const [wallet] = await tx.insert(wallets).values({ id: randomUUID(), name: randomUUID(), type: method === "cash" ? "cash" : "bank" }).returning();
         const invoice = await invoke(createInvoiceFn, { ...request(f, [line(f, 2)]), payments: [{ method, walletId: wallet.id, amount: 10, reference: "Test reference", paymentDate: new Date() }] }, f.actor.id);
+        await approveCash(tx, f.actor.id, invoice.id);
         const originalPayments = await tx.select().from(payments).where(eq(payments.invoiceId, invoice.id));
         const originalTransactions = await tx.select().from(transactions).where(eq(transactions.walletId, wallet.id));
         await invoke(updateInvoiceFn, { ...request(f, [line(f, 3)]), id: invoice.id, expenses: 2 }, f.actor.id);
@@ -652,7 +661,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("reachable two-phase invoice mut
         expect(Number(updated?.outstandingAmount)).toBe(method === "cash" ? 22 : 32);
         const slip = await tx.query.slipRecords.findFirst({ where: eq(slipRecords.invoiceId, invoice.id) });
         expect(Number(slip?.invoiceAmount)).toBe(32);
-        await expect(invoke(deleteInvoiceFn, { id: invoice.id }, f.actor.id)).rejects.toThrow(method === "cash" ? "confirmed payments" : "pending payments");
+        await expect(invoke(deleteInvoiceFn, { id: invoice.id }, f.actor.id)).rejects.toThrow(method === "cash" ? "confirmed payments" : "waiting payments");
         await assertStock(tx, f, 1);
       });
     }
@@ -690,6 +699,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("reachable two-phase invoice mut
         const [wallet] = await tx.insert(wallets).values({ id: randomUUID(), name: randomUUID(), type: "cash" }).returning();
         await addPaymentsToInvoice(tx, { invoiceId: invoice.id, actorId: f.actor.id,
           payments: [{ method: "cash", walletId: wallet.id, amount: paid, paymentDate: new Date("2026-02-15T12:00:00Z") }] });
+        await approveCash(tx, f.actor.id, invoice.id);
         if (paid === 100) {
           const [bank] = await tx.insert(wallets).values({ id: randomUUID(), name: randomUUID(), type: "bank" }).returning();
           await addPaymentsToInvoice(tx, { invoiceId: invoice.id, actorId: f.actor.id,
@@ -855,6 +865,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("reachable two-phase invoice mut
         const [wallet] = await tx.insert(wallets).values({ id: randomUUID(), name: randomUUID(), type: "cash" }).returning();
         await addPaymentsToInvoice(tx, { invoiceId: invoice.id, actorId: f.actor.id,
           payments: [{ method: "cash", walletId: wallet.id, amount: 10, paymentDate: new Date() }] });
+        await approveCash(tx, f.actor.id, invoice.id);
         const before = await tx.query.invoices.findFirst({ where: eq(invoices.id, invoice.id) });
         expect([before!.returnedAmount, before!.outstandingAmount]).toEqual(["0.00", "30.00"]);
         await invoke(cancelSalesReturnFn, { returnId: cancelled.id, reason: "Customer kept the goods" }, f.actor.id);

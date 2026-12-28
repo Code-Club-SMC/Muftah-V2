@@ -115,7 +115,8 @@ describe("offline entry calculator", () => {
       7,
     );
     expect(result.issues).toEqual([]);
-    expect([result.paidAmount, result.pendingAmount, result.outstandingAmount]).toEqual([4000, 3000, 6500]);
+    // Cash waits for approval too: nothing is paid until then.
+    expect([result.paidAmount, result.pendingAmount, result.outstandingAmount]).toEqual([0, 7000, 10500]);
   });
 
   it("flags payments above the invoice and a missing due date", () => {
@@ -263,7 +264,8 @@ describe("offline entry calculator", () => {
       );
       expect([result.itemsTotal, result.expenses, result.invoiceAmount]).toEqual([10500, 250, 10500]);
       expect(result.freightDeducted).toBe(true);
-      expect([result.paidAmount, result.outstandingAmount, result.payLaterAmount]).toEqual([250, 10250, 10250]);
+      // The freight payment waits for approval; it is not owed later.
+      expect([result.paidAmount, result.outstandingAmount, result.payLaterAmount]).toEqual([0, 10500, 10250]);
     });
 
     it("rejects distributor freight above the invoice total", () => {
@@ -309,12 +311,12 @@ describe("offline entry calculator", () => {
       );
     });
 
-    it("counts an instantly verified payment as paid, not pending", () => {
+    it("keeps a payment marked as verified waiting for approval", () => {
       const waiting = calculateOfflineEntry(direct({ payments: [bank()] }), reference, 7);
       expect([waiting.paidAmount, waiting.pendingAmount, waiting.outstandingAmount]).toEqual([0, 3000, 10500]);
       expect(waiting.payments[0].instantVerify).toBe(false);
       const verified = calculateOfflineEntry(direct({ payments: [bank({ instantVerify: true })] }), reference, 7);
-      expect([verified.paidAmount, verified.pendingAmount, verified.outstandingAmount]).toEqual([3000, 0, 7500]);
+      expect([verified.paidAmount, verified.pendingAmount, verified.outstandingAmount]).toEqual([0, 3000, 10500]);
       expect(verified.payments[0].instantVerify).toBe(true);
     });
 
@@ -444,10 +446,10 @@ describe("offline entry calculator", () => {
       ...patch,
     });
 
-    it("counts a salary paid by the distributor as paid, with no account", () => {
+    it("keeps a salary paid by the distributor waiting for approval, with no account", () => {
       const result = calculateOfflineEntry(direct({ payments: [offset()] }), reference, 7);
       expect(result.issues).toEqual([]);
-      expect([result.paidAmount, result.pendingAmount, result.outstandingAmount]).toEqual([4000, 0, 6500]);
+      expect([result.paidAmount, result.pendingAmount, result.outstandingAmount]).toEqual([0, 4000, 10500]);
       expect(result.payments[0]).toMatchObject({
         method: "expense_offset",
         expenseType: "salesman_salary",

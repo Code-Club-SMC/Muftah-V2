@@ -26,7 +26,7 @@ export const getExpensesReportFn = createServerFn()
   .handler(async ({ data }) => {
     const { fromDate, toDate } = reportDateBounds(data);
     // Voided expenses gave their money back; they are not spending.
-    const conditions = [isNull(expenses.voidedAt)];
+    const conditions = [isNull(expenses.voidedAt), eq(expenses.status, "approved")];
 
     if (fromDate) {
       conditions.push(gte(expenses.expenseDate, fromDate));

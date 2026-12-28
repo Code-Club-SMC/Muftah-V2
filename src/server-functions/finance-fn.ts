@@ -9,6 +9,7 @@ import {
 import {
   requireFinanceManageMiddleware,
   requireFinanceViewMiddleware,
+  requireExpenseListMiddleware,
   requireSuperAdminMiddleware,
 } from "@/lib/middlewares";
 import { formatExpenseFieldDisplayValue } from "@/lib/finance-expenses";
@@ -23,9 +24,9 @@ import { PAYROLL_LEDGER_SOURCE_PREFIX } from "@/lib/hr/salary-payments";
 import { parseISO, isValid } from "date-fns";
 import { z } from "zod";
 import { createId } from "@paralleldrive/cuid2";
+import { EXPENSE_STATUSES } from "@/lib/finance/expense-status";
 import Big from "big.js";
 import {
-  applyWalletChange,
   dynamicFieldTypeSchema,
   dynamicFieldValueSchema,
   expenseAmountSchema,
@@ -420,8 +421,8 @@ export const depositToWalletFn = createServerFn()
 // ─────────────────────────────────────────────────────────
 
 /**
- * Record an expense from the Record expense form. Taking an account below zero needs
- * `allowOverdraw: true`, which the form sends after the user confirms.
+ * Record an expense from the Record expense form. It is saved as waiting for approval and
+ * charges its account only once approved on the Expense approvals page.
  */
 export const createExpenseFn = createServerFn()
   .middleware([requireFinanceManageMiddleware])
@@ -454,12 +455,12 @@ export const createExpenseFn = createServerFn()
       // Recording from a deleted template is refused, so its reminder can't be marked paid by mistake.
       if (data.templateId) await lockActiveTemplate(tx, data.templateId);
 
-      // Wallet first: a missing account or a refused overdraft fails before anything else is written.
-      await applyWalletChange(
-        tx,
-        { walletId: data.walletId, type: "debit", amount },
-        { allowOverdraw: data.allowOverdraw, performedById: userId, referenceId: expenseId },
-      );
+      // The expense waits for approval; the account is only charged when it is approved.
+      const wallet = await tx.query.wallets.findFirst({
+        where: eq(wallets.id, data.walletId),
+        columns: { id: true },
+      });
+      if (!wallet) throw new Error("Wallet not found");
 
       const [expense] = await tx
         .insert(expenses)
@@ -469,6 +470,7 @@ export const createExpenseFn = createServerFn()
           payee: data.payee || null,
           templateId: data.templateId ?? null,
           origin: "manual",
+          status: "pending",
           category: categoryRecord.name,
           categoryId: categoryRecord.id,
           expenseDate,
@@ -488,7 +490,7 @@ export const createExpenseFn = createServerFn()
         entityType: "expense",
         actorId: context.authContext.session.user.id,
         actorName: context.authContext.session.user.name,
-        description: `Recorded expense of ${amount} for ${data.description || data.payee || categoryRecord.name}`,
+        description: `Recorded expense of ${amount} for ${data.description || data.payee || categoryRecord.name}, waiting for approval`,
       });
 
       return expense;
@@ -499,9 +501,11 @@ export const createExpenseFn = createServerFn()
  * List all expenses with wallet info
  */
 export const getExpensesFn = createServerFn()
-  .middleware([requireFinanceViewMiddleware])
+  .middleware([requireExpenseListMiddleware])
   .inputValidator(
     z.object({
+      /** "pending" leaves voided ones out: the approvals queue. */
+      status: z.enum(EXPENSE_STATUSES).optional(),
       categoryId: z.string().optional(),
       categoryIds: z.array(z.string().min(1)).max(100).optional(),
       walletId: z.string().min(1).optional(),
@@ -515,10 +519,16 @@ export const getExpensesFn = createServerFn()
       fieldFilters: z.array(dynamicFieldFilterSchema).optional().default([]),
     }),
   )
-  .handler(async ({ data }) => {
+  .handler(async ({ data, context }) => {
     const offset = data.offset ?? (data.page - 1) * data.limit;
 
+    // An approver without finance access sees only the approvals queue.
+    const permissions = context.authContext.permissions;
+    const status = permissions.has("*") || permissions.has("finance.view") ? data.status : "pending";
+
     const conditions = buildExpenseFilterConditions(data);
+    if (status) conditions.push(eq(expenses.status, status));
+    if (status === "pending") conditions.push(isNull(expenses.voidedAt));
 
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
 
@@ -543,6 +553,7 @@ export const getExpensesFn = createServerFn()
         wallet: { columns: { id: true, name: true, type: true } },
         performer: { columns: { id: true, name: true } },
         voidedBy: { columns: { id: true, name: true } },
+        reviewedBy: { columns: { id: true, name: true } },
         edits: {
           orderBy: (edit, { desc }) => [desc(edit.createdAt), desc(edit.id)],
           with: { editor: { columns: { id: true, name: true } } },
@@ -589,6 +600,11 @@ export const getExpensesFn = createServerFn()
       voidedAt: expense.voidedAt,
       voidReason: expense.voidReason,
       voidedBy: expense.voidedBy ? { id: expense.voidedBy.id, name: expense.voidedBy.name } : null,
+      status: expense.status,
+      reviewedAt: expense.reviewedAt,
+      reviewNote: expense.reviewNote,
+      reviewedBy: expense.reviewedBy ? { id: expense.reviewedBy.id, name: expense.reviewedBy.name } : null,
+      performedById: expense.performedById,
       edits: expense.edits.map((edit) => ({
         id: edit.id,
         editedAt: edit.createdAt,
@@ -686,8 +702,8 @@ export const getExpensesKpisFn = createServerFn()
     }),
   )
   .handler(async ({ data }) => {
-    // The list still shows voided expenses (struck through); totals leave them out.
-    const whereClause = and(...buildExpenseFilterConditions(data), isNull(expenses.voidedAt));
+    // The list still shows voided, waiting and rejected expenses; totals count only approved ones.
+    const whereClause = and(...buildExpenseFilterConditions(data), isNull(expenses.voidedAt), eq(expenses.status, "approved"));
 
     const [agg] = await db
       .select({

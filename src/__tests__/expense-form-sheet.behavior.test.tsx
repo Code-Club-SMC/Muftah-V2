@@ -63,6 +63,11 @@ const savedExpense: ExpenseListItem = {
   voidedAt: null,
   voidReason: null,
   voidedBy: null,
+  status: "approved",
+  reviewedAt: null,
+  reviewNote: null,
+  reviewedBy: null,
+  performedById: "user-1",
   edits: [],
   category: { id: "fuel", name: "Fuel", slug: "fuel", icon: null, isActive: true, isArchived: false },
   wallet: { id: "w1", name: "Cash Box", type: "cash" },
@@ -103,40 +108,23 @@ describe("ExpenseFormSheet", () => {
     expect(screen.queryByText(/Tutorial/)).toBeNull();
   });
 
-  it("warns before an overdraft, then saves with the user's confirmation", () => {
+  it("warns what approval would do to the account, but saves without asking", () => {
     render(<ExpenseFormSheet open onOpenChange={vi.fn()} wallets={wallets} preselectedWalletId="w1" />);
 
     fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "5000" } });
     fireEvent.click(screen.getByRole("button", { name: "Fuel" }));
 
-    expect(screen.getByRole("alert").textContent).toContain("Cash Box will go to −Rs 3,000. Usually means a deposit wasn't recorded.");
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Once approved, Cash Box will go to −Rs 3,000. Usually means a deposit wasn't recorded.",
+    );
     fireEvent.click(screen.getByRole("button", { name: "Record deposit" }));
     expect(screen.getByText("deposit sheet open")).toBeTruthy();
 
+    // Nothing leaves the account until approval, so there is nothing to confirm here.
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(mocks.create).not.toHaveBeenCalled();
-    expect(screen.getByRole("alertdialog").textContent).toContain("will be −Rs 3,000 after this expense");
-
-    fireEvent.click(screen.getByRole("button", { name: "Save anyway" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(mocks.create).toHaveBeenCalledWith(
-      { data: expect.objectContaining({ amount: 5000, categoryId: "fuel", walletId: "w1", description: "", allowOverdraw: true, fieldValues: [] }) },
-      expect.any(Object),
-    );
-  });
-
-  it("asks to confirm when the server finds the account would go below zero", () => {
-    mocks.create.mockImplementationOnce((_input, options: { onError: (error: Error) => void }) =>
-      options.onError(new Error('OVERDRAW_CONFIRM_REQUIRED: "Cash Box" would go to −Rs 100')),
-    );
-    render(<ExpenseFormSheet open onOpenChange={vi.fn()} wallets={wallets} preselectedWalletId="w1" />);
-    fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "100" } });
-    fireEvent.click(screen.getByRole("button", { name: "Fuel" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-
-    expect(screen.getByRole("alertdialog")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Save anyway" }));
-    expect(mocks.create).toHaveBeenLastCalledWith(
-      { data: expect.objectContaining({ amount: 100, allowOverdraw: true }) },
+      { data: expect.objectContaining({ amount: 5000, categoryId: "fuel", walletId: "w1", description: "", fieldValues: [] }) },
       expect.any(Object),
     );
   });
@@ -152,7 +140,7 @@ describe("ExpenseFormSheet", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save & add another" }));
 
     expect(mocks.create).toHaveBeenCalledWith(
-      { data: expect.objectContaining({ amount: 500, categoryId: "rent", payee: "Landlord", walletId: "w1", allowOverdraw: false }) },
+      { data: expect.objectContaining({ amount: 500, categoryId: "rent", payee: "Landlord", walletId: "w1" }) },
       expect.any(Object),
     );
     expect(onOpenChange).not.toHaveBeenCalled();
@@ -187,7 +175,7 @@ describe("ExpenseFormSheet", () => {
     expect(screen.getByLabelText("Month")).toHaveProperty("value", "October");
   });
 
-  it("edits a saved expense and explains the account correction", () => {
+  it("edits a saved expense and explains it goes back for approval", () => {
     render(<ExpenseFormSheet open onOpenChange={vi.fn()} wallets={wallets} expense={savedExpense} />);
 
     expect(screen.getByText("Edit expense")).toBeTruthy();
@@ -196,12 +184,11 @@ describe("ExpenseFormSheet", () => {
     expect(screen.queryByRole("button", { name: "Save & add another" })).toBeNull();
 
     fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "2000" } });
-    expect(screen.getByText("Rs 500 more will be taken from Cash Box")).toBeTruthy();
-    expect(screen.queryByRole("alert")).toBeNull(); // 2,000 + 1,500 back − 2,000 = 1,500, still above zero
+    expect(screen.queryByRole("alert")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     expect(mocks.update).toHaveBeenCalledWith(
-      { data: expect.objectContaining({ expenseId: "e1", amount: 2000, categoryId: "fuel", walletId: "w1", payee: "LESCO", description: "October bill", allowOverdraw: false }) },
+      { data: expect.objectContaining({ expenseId: "e1", amount: 2000, categoryId: "fuel", walletId: "w1", payee: "LESCO", description: "October bill" }) },
       expect.any(Object),
     );
   });

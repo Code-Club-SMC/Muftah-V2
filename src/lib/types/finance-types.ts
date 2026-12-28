@@ -1,3 +1,4 @@
+import type { ExpenseStatus } from "@/lib/finance/expense-status";
 export type FinanceDynamicFieldType =
   | "text"
   | "textarea"
@@ -101,6 +102,13 @@ export type ExpenseListItem = {
   voidedAt: Date | string | null;
   voidReason: string | null;
   voidedBy: { id: string; name: string | null } | null;
+  /** Only approved expenses have taken money from their account. */
+  status: ExpenseStatus;
+  reviewedAt: Date | string | null;
+  /** Why it was rejected. */
+  reviewNote: string | null;
+  reviewedBy: { id: string; name: string | null } | null;
+  performedById: string;
   /** Newest first. */
   edits: ExpenseEditEntry[];
   category: {

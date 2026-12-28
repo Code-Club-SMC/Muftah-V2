@@ -194,7 +194,7 @@ const assertInvoiceMutationAllowed = async ({
     )
   ) {
     throw new AppError(
-      "Cancel or return pending payments before deleting this invoice.",
+      "Approve or reject its waiting payments on Income Approvals before deleting this invoice.",
       "INVOICE_HAS_PENDING_PAYMENTS",
       400,
     );

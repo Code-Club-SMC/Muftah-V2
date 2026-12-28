@@ -522,12 +522,6 @@ export const CreateInvoiceForm = ({ onSuccess, onCancel, onDirtyChange, initialD
                         paymentDate: new Date(payment.paymentDate),
                         sourceRecordId: payment.sourceRecordId,
                         notes: formattedNotes,
-                        instantVerify:
-                            payment.method === "cash" ||
-                            payment.method === "expense_offset" ||
-                            payment.method === "customer_credit"
-                                ? false
-                                : Boolean(payment.instantVerify),
                     };
                 });
                 const commonPayload = {

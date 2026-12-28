@@ -278,6 +278,14 @@ export const requireFinanceViewMiddleware = createPermissionMiddleware(
 export const requireFinanceManageMiddleware = createPermissionMiddleware(
   "finance.manage",
 );
+export const requireExpenseApproveMiddleware = createPermissionMiddleware(
+  "finance.expenses.approve",
+);
+/** The expense list: finance viewers, and approvers who need the approvals queue. */
+export const requireExpenseListMiddleware = createAnyPermissionMiddleware([
+  "finance.view",
+  "finance.expenses.approve",
+]);
 export const requirePaymentVerificationMiddleware = createPermissionMiddleware(
   "finance.payments.verify",
 );

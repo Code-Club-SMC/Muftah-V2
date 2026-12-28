@@ -150,7 +150,6 @@ function ReconciliationPage() {
       chequeNumber?: string;
       chequeDate?: Date;
       notes?: string;
-      instantVerify?: boolean;
       expenseType?: string;
       expenseEmployeeId?: string;
     }) =>
@@ -196,7 +195,6 @@ function ReconciliationPage() {
       chequeNumber: "",
       chequeDate: format(new Date(), "yyyy-MM-dd"),
       notes: "",
-      instantVerify: false,
       expenseType: "",
       expenseEmployeeId: "",
     },
@@ -295,7 +293,6 @@ function ReconciliationPage() {
         chequeNumber: value.method === "cheque" ? value.chequeNumber.trim() : undefined,
         chequeDate: value.method === "cheque" && value.chequeDate ? new Date(value.chequeDate) : undefined,
         notes: formattedNotes,
-        instantVerify: !["cash", "expense_offset", "customer_credit"].includes(value.method) ? Boolean(value.instantVerify) : undefined,
         expenseType: value.method === "expense_offset" ? value.expenseType : undefined,
         expenseEmployeeId: value.method === "expense_offset" ? value.expenseEmployeeId : undefined,
       });
@@ -453,7 +450,7 @@ function ReconciliationPage() {
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-medium text-amber-800 dark:text-amber-200 flex items-center gap-1.5">
                             <Clock className="size-3.5 text-amber-600" />
-                            Pending Verification
+                            Waiting for Approval
                           </span>
                           <span className="font-bold text-amber-700 dark:text-amber-300">
                             {PKR(pendingAmount)}
@@ -521,7 +518,6 @@ function ReconciliationPage() {
                           form.setFieldValue("method", "customer_credit");
                           form.setFieldValue("amount", applyAmount);
                           form.setFieldValue("walletId", "");
-                          form.setFieldValue("instantVerify", false);
                         }}
                       >
                         Apply Store Credit
@@ -547,7 +543,7 @@ function ReconciliationPage() {
                   <CardHeader className="pb-3">
                     <CardTitle className="text-base flex items-center gap-2">
                       <Clock className="size-4 text-amber-600" />
-                      Payment Pending Verification
+                      Payment Waiting for Approval
                     </CardTitle>
                     <CardDescription>
                       Full balance is covered by pending payment(s).
@@ -564,7 +560,7 @@ function ReconciliationPage() {
                       <div className="pt-2">
                         <Button size="sm" variant="outline" className="h-8 text-xs border-amber-300 gap-1.5" asChild>
                           <Link to="/finance/payment-verification">
-                            Open Payment Verification
+                            Open Income Approvals
                           </Link>
                         </Button>
                       </div>
@@ -577,7 +573,7 @@ function ReconciliationPage() {
                     <CardTitle className="text-base">Record Payment</CardTitle>
                     <CardDescription>
                       Max collectible: {PKR(unallocatedAmount)}
-                      {pendingAmount > 0 && ` (${PKR(pendingAmount)} pending verification)`}
+                      {pendingAmount > 0 && ` (${PKR(pendingAmount)} waiting for approval)`}
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
@@ -607,7 +603,6 @@ function ReconciliationPage() {
                               form.setFieldValue("method", "customer_credit");
                               form.setFieldValue("amount", applyAmount);
                               form.setFieldValue("walletId", "");
-                              form.setFieldValue("instantVerify", false);
                             }}
                           >
                             Apply Store Credit
@@ -644,7 +639,6 @@ function ReconciliationPage() {
                               onValueChange={(v: string) => {
                                 const nextMethod = v as "cash" | "bank_transfer" | "digital_wallet" | "cheque" | "expense_offset" | "customer_credit";
                                 field.handleChange(nextMethod);
-                                form.setFieldValue("instantVerify", false);
                                 form.setFieldValue("expenseType", nextMethod === "expense_offset" ? "salesman_salary" : "");
                                 form.setFieldValue("expenseEmployeeId", "");
                                 if (nextMethod === "customer_credit" || nextMethod === "expense_offset") {
@@ -1004,33 +998,9 @@ function ReconciliationPage() {
                         </form.Field>
                       )}
 
-                      {!["cash", "expense_offset", "customer_credit"].includes(form.getFieldValue("method")) && (
-                        <form.Field name="instantVerify">
-                          {(field) => (
-                            <div className="flex items-start gap-2.5 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-3 dark:border-emerald-500/30 dark:bg-emerald-950/10">
-                              <input
-                                type="checkbox"
-                                id="slip-instant-verify"
-                                checked={Boolean(field.state.value)}
-                                onChange={(e) => field.handleChange(e.target.checked)}
-                                className="mt-0.5 size-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
-                              />
-                              <label
-                                htmlFor="slip-instant-verify"
-                                className="flex flex-col cursor-pointer text-xs"
-                              >
-                                <span className="font-semibold text-emerald-900 dark:text-emerald-300 flex items-center gap-1.5">
-                                  <CheckCircle2 className="size-3.5 text-emerald-600" />
-                                  Instant Verification (Confirmed in Bank / Account)
-                                </span>
-                                <span className="text-muted-foreground mt-0.5">
-                                  Funds already verified received in company account. Skips the finance verification queue and settles the slip immediately.
-                                </span>
-                              </label>
-                            </div>
-                          )}
-                        </form.Field>
-                      )}
+                      <p className="text-xs text-muted-foreground">
+                        Every payment waits for approval on the Income Approvals page before it counts.
+                      </p>
 
                       <div className="flex gap-2 pt-2">
                         <Button
@@ -1122,7 +1092,7 @@ function ReconciliationPage() {
                                         variant="outline"
                                         className="border-amber-300 bg-amber-50 text-[10px] px-1.5 py-0 text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
                                       >
-                                        Pending Verification
+                                        Waiting for Approval
                                       </Badge>
                                     )}
                                     {isConfirmed && (

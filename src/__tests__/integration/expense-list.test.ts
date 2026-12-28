@@ -15,7 +15,7 @@ vi.mock("@tanstack/react-start", () => ({ createServerFn: () => {
   };
   return builder;
 } }));
-vi.mock("@/lib/middlewares", () => ({ requireFinanceManageMiddleware: {}, requireFinanceViewMiddleware: {}, requireSuperAdminMiddleware: {} }));
+vi.mock("@/lib/middlewares", () => ({ requireFinanceManageMiddleware: {}, requireFinanceViewMiddleware: {}, requireSuperAdminMiddleware: {}, requireExpenseApproveMiddleware: {}, requireExpenseListMiddleware: {} }));
 vi.mock("@/lib/activity-logger.server", () => ({ logActivityQuiet: vi.fn() }));
 
 describe.skipIf(!process.env.TEST_DATABASE_URL)("expense list", () => {
@@ -42,6 +42,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("expense list", () => {
       id,
       payee: "LESCO",
       origin: "manual",
+      status: "pending",
+      performedById: f.actor.id,
       voidReason: "Paid by the landlord",
       voidedBy: { id: f.actor.id, name: "Accountant" },
     });

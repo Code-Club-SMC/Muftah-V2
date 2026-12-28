@@ -42,7 +42,8 @@ describe("desk invoices through staging and posting", () => {
     expect(posting).toContain("resolveRetailCustomer");
     expect(posting).toContain("expenses: Number(staged.expenses)");
     expect(posting).toContain("invoiceDiscount: Number(staged.invoiceDiscount)");
-    expect(posting).toContain("instantVerify: payment.instantVerify");
+    // Instant verification is gone: every payment waits for approval.
+    expect(posting).not.toContain("instantVerify");
     expect(posting).toContain("notes: payment.notes ?? undefined");
     expect(posting).toContain("offlineSaleType: staged.saleType");
   });

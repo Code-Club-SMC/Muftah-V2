@@ -9,7 +9,7 @@ import type { ExpenseMonthSummary } from "@/lib/types/finance-types";
 
 const iso = z.string().datetime();
 const live = (from: string, to: string) =>
-  and(isNull(expenses.voidedAt), gte(expenses.expenseDate, parseISO(from)), lte(expenses.expenseDate, parseISO(to)));
+  and(isNull(expenses.voidedAt), eq(expenses.status, "approved"), gte(expenses.expenseDate, parseISO(from)), lte(expenses.expenseDate, parseISO(to)));
 
 /** The Expenses page summary strip: this month so far vs the same days last month, and the top 3 categories. */
 export const getExpenseMonthSummaryFn = createServerFn()

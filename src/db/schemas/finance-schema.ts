@@ -15,6 +15,8 @@ import {
 import { user } from "./auth-schema";
 import { chemicals, packagingMaterials } from "./inventory-schema";
 import { createId } from "@paralleldrive/cuid2";
+import type { ExpenseStatus } from "@/lib/finance/expense-status";
+import type { IncomingReceiptKind, IncomingReceiptStatus } from "@/lib/finance/incoming-receipts";
 
 const timestamps = {
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -193,6 +195,12 @@ export const expenses = pgTable("expenses", {
   voidTransactionId: text("void_transaction_id").references(
     (): AnyPgColumn => transactions.id,
   ),
+  // Manual expenses wait as "pending" and only move money once approved; "rejected" never does.
+  // Existing and system-made expenses are "approved".
+  status: text("status").$type<ExpenseStatus>().notNull().default("approved"),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  reviewedById: text("reviewed_by_id").references(() => user.id),
+  reviewNote: text("review_note"),
 
   walletId: text("wallet_id")
     .notNull()
@@ -214,6 +222,11 @@ export const expenses = pgTable("expenses", {
       table.expenseDate,
     ),
     templateDateIdx: index("expenses_template_date_idx").on(table.templateId, table.expenseDate),
+    statusIdx: index("expenses_status_idx").on(table.status, table.createdAt),
+    statusCheck: check(
+      "expenses_status_check",
+      sql`${table.status} in ('pending', 'approved', 'rejected')`,
+    ),
   }),
 );
 
@@ -325,6 +338,52 @@ export const transactions = pgTable(
   }),
 );
 
+// --- INCOMING RECEIPTS ---
+// Money coming in from outside a customer invoice (a by-product sale, a supplier refund) waits here
+// for approval. Only an approved receipt credits its account.
+export const incomingReceipts = pgTable(
+  "incoming_receipts",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    kind: text("kind").$type<IncomingReceiptKind>().notNull(),
+    status: text("status").$type<IncomingReceiptStatus>().notNull().default("pending"),
+    walletId: text("wallet_id")
+      .notNull()
+      .references(() => wallets.id),
+    amount: decimal("amount", { precision: 12, scale: 2 }).notNull(),
+    description: text("description").notNull(),
+    // The by-product sale, supplier return or deleted purchase the money is for.
+    referenceId: text("reference_id").notNull(),
+    recordedById: text("recorded_by_id")
+      .notNull()
+      .references(() => user.id),
+    reviewedById: text("reviewed_by_id").references(() => user.id),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    reviewNote: text("review_note"),
+    transactionId: text("transaction_id").references(() => transactions.id),
+    ...timestamps,
+  },
+  (table) => ({
+    statusIdx: index("incoming_receipts_status_idx").on(table.status, table.createdAt),
+    referenceIdx: index("incoming_receipts_reference_idx").on(table.kind, table.referenceId),
+    positive: check("incoming_receipts_amount_positive", sql`${table.amount} > 0`),
+    kindCheck: check(
+      "incoming_receipts_kind_check",
+      sql`${table.kind} in ('by_product_sale', 'supplier_return_refund', 'purchase_delete_refund')`,
+    ),
+    statusCheck: check(
+      "incoming_receipts_status_check",
+      sql`${table.status} in ('pending', 'approved', 'rejected', 'cancelled')`,
+    ),
+    approvedHasMoney: check(
+      "incoming_receipts_approved_transaction_check",
+      sql`(${table.status} = 'approved') = (${table.transactionId} is not null)`,
+    ),
+  }),
+);
+
 // --- BY-PRODUCT SALES (empty containers sold; table name kept from "Other Income") ---
 export const otherIncome = pgTable(
   "other_income",
@@ -346,9 +405,8 @@ export const otherIncome = pgTable(
     walletId: text("wallet_id")
       .notNull()
       .references(() => wallets.id),
-    transactionId: text("transaction_id")
-      .notNull()
-      .references(() => transactions.id),
+    // Set when the sale is approved and the money enters the account; null while it waits.
+    transactionId: text("transaction_id").references(() => transactions.id),
     performedById: text("performed_by_id")
       .notNull()
       .references(() => user.id),
@@ -422,6 +480,11 @@ export const expensesRelations = relations(expenses, ({ one, many }) => ({
     references: [user.id],
     relationName: "expenseVoidedBy",
   }),
+  reviewedBy: one(user, {
+    fields: [expenses.reviewedById],
+    references: [user.id],
+    relationName: "expenseReviewedBy",
+  }),
   template: one(expenseTemplates, {
     fields: [expenses.templateId],
     references: [expenseTemplates.id],
@@ -479,5 +542,19 @@ export const transactionsRelations = relations(transactions, ({ one }) => ({
     fields: [transactions.reversalOfTransactionId],
     references: [transactions.id],
     relationName: "transactionReversal",
+  }),
+}));
+
+export const incomingReceiptsRelations = relations(incomingReceipts, ({ one }) => ({
+  wallet: one(wallets, { fields: [incomingReceipts.walletId], references: [wallets.id] }),
+  recordedBy: one(user, {
+    fields: [incomingReceipts.recordedById],
+    references: [user.id],
+    relationName: "incomingReceiptRecordedBy",
+  }),
+  reviewedBy: one(user, {
+    fields: [incomingReceipts.reviewedById],
+    references: [user.id],
+    relationName: "incomingReceiptReviewedBy",
   }),
 }));

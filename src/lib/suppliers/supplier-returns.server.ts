@@ -5,6 +5,7 @@ import { chemicals, inventoryAuditLog, materialLotStock, packagingMaterials, pur
 import { creditNoteCounters } from "@/db/schemas/sales-erp-schema";
 import { supplierCreditMovements, supplierReturns } from "@/db/schemas/supplier-schema";
 import { formatRupees } from "@/lib/finance/expense-entry";
+import { recordIncomingReceipt, withdrawIncomingReceipt } from "@/server-functions/finance/incoming-receipts.server";
 import type { MaterialRef } from "@/lib/inventory/material-lots";
 import { lockMaterialStock, moveLotStock, type Tx } from "@/lib/inventory/material-lots.server";
 import { packagingUnit } from "@/lib/inventory/material-units";
@@ -266,7 +267,6 @@ export async function completeSupplierReturn(
   const leftover = planLeftover({ leftover: split.leftover, cashBack: input.cashBack });
   const refund = new Big(leftover.refund);
   let refundWalletId: string | null = null;
-  let refundTransactionId: string | null = null;
   const debitNoteNumber = await nextDebitNoteNumber(tx);
   const [supplier] = await tx.select({ name: suppliers.supplierName }).from(suppliers).where(eq(suppliers.id, row.supplierId));
   const supplierName = supplier?.name ?? "supplier";
@@ -276,17 +276,14 @@ export async function completeSupplierReturn(
     const [wallet] = await tx.select({ id: wallets.id }).from(wallets).where(eq(wallets.id, input.refundWalletId)).for("update");
     if (!wallet) throw new Error("Pick the account the cash back goes into");
     refundWalletId = wallet.id;
-    refundTransactionId = createId();
-    await tx.update(wallets).set({ balance: sql`${wallets.balance} + ${leftover.refund}` }).where(eq(wallets.id, wallet.id));
-    await tx.insert(transactions).values({
-      id: refundTransactionId,
+    // The cash back waits for approval; the account is credited when it is approved.
+    await recordIncomingReceipt(tx, {
+      kind: "supplier_return_refund",
       walletId: wallet.id,
-      type: "credit",
       amount: leftover.refund,
-      source: "Supplier Refund",
-      referenceId: row.id,
       description: `Cash back for debit note ${debitNoteNumber} from ${supplierName}`,
-      performedById: actorId,
+      referenceId: row.id,
+      recordedById: actorId,
     });
   }
 
@@ -305,7 +302,6 @@ export async function completeSupplierReturn(
     appliedToPurchaseAmount: split.applied,
     refundAmount: leftover.refund,
     refundWalletId,
-    refundTransactionId,
     supplierCreditAmount: leftover.credit,
     updatedAt: new Date(),
   }).where(eq(supplierReturns.id, row.id));
@@ -350,7 +346,12 @@ export async function voidSupplierReturn(tx: Tx, input: { returnId: string; reas
 
   let walletName: string | null = null;
   const refund = new Big(row.refundAmount);
-  if (refund.gt(0) && row.refundWalletId) {
+  // Cash back still waiting for approval never reached the account, so nothing is taken back.
+  const receipt = refund.gt(0)
+    ? await withdrawIncomingReceipt(tx, "supplier_return_refund", row.id, actorId, `Debit note ${row.debitNoteNumber} voided`)
+    : null;
+  const refundReceived = refund.gt(0) && (receipt === null || receipt.status === "approved");
+  if (refundReceived && row.refundWalletId) {
     const [wallet] = await tx.select({ id: wallets.id, name: wallets.name }).from(wallets).where(eq(wallets.id, row.refundWalletId)).for("update");
     walletName = wallet?.name ?? null;
     await tx.update(wallets).set({ balance: sql`${wallets.balance} - ${refund.toFixed(2)}` }).where(eq(wallets.id, row.refundWalletId));
@@ -378,7 +379,38 @@ export async function voidSupplierReturn(tx: Tx, input: { returnId: string; reas
     .set({ status: "voided", voidedById: actorId, voidedAt: new Date(), voidReason: reason, updatedAt: new Date() })
     .where(eq(supplierReturns.id, row.id));
 
-  return { debitNoteNumber: row.debitNoteNumber!, refundTakenBack: refund.toFixed(2), walletName };
+  return { debitNoteNumber: row.debitNoteNumber!, refundTakenBack: refundReceived ? refund.toFixed(2) : "0.00", walletName };
+}
+
+/** The cash back of a completed return was approved: link the return to its ledger row. */
+export async function recordSupplierRefundReceived(tx: Tx, returnId: string, transactionId: string) {
+  await tx.update(supplierReturns)
+    .set({ refundTransactionId: transactionId, updatedAt: new Date() })
+    .where(eq(supplierReturns.id, returnId));
+}
+
+/** The cash back was rejected (never received): the supplier owes it as credit for a later purchase. */
+export async function keepSupplierRefundAsCredit(tx: Tx, returnId: string, actorId: string, reason: string) {
+  const [row] = await tx.select().from(supplierReturns).where(eq(supplierReturns.id, returnId)).for("update");
+  if (!row) throw new Error("Supplier return not found");
+  if (row.status !== "completed") throw new Error(`This return is ${row.status}.`);
+  const refund = new Big(row.refundAmount);
+  if (!refund.gt(0)) return;
+  await tx.update(supplierReturns).set({
+    refundAmount: "0",
+    refundWalletId: null,
+    supplierCreditAmount: new Big(row.supplierCreditAmount).plus(refund).toFixed(2),
+    updatedAt: new Date(),
+  }).where(eq(supplierReturns.id, row.id));
+  await tx.insert(supplierCreditMovements).values({
+    supplierId: row.supplierId,
+    kind: "issued",
+    amount: refund.toFixed(2),
+    supplierReturnId: row.id,
+    purchaseId: row.purchaseId,
+    note: `Debit note ${row.debitNoteNumber}: cash back not received (${reason})`,
+    performedById: actorId,
+  });
 }
 
 const MONEY = /^\d+(\.\d{1,2})?$/;

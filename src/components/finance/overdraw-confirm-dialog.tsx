@@ -19,6 +19,7 @@ export function OverdrawConfirmDialog({
   onConfirm,
   pending,
   descriptionLabel = "expense",
+  confirmLabel = "Save anyway",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -28,6 +29,7 @@ export function OverdrawConfirmDialog({
   onConfirm: () => void;
   pending: boolean;
   descriptionLabel?: string;
+  confirmLabel?: string;
 }) {
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
@@ -35,13 +37,13 @@ export function OverdrawConfirmDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>This account will go below zero</AlertDialogTitle>
           <AlertDialogDescription>
-            {`${walletName} has ${formatRupees(balance)} now and will be ${formatRupees(balanceAfter)} after this ${descriptionLabel}. Save anyway?`}
+            {`${walletName} has ${formatRupees(balance)} now and will be ${formatRupees(balanceAfter)} after this ${descriptionLabel}. ${confirmLabel}?`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={pending}>Go back</AlertDialogCancel>
           <AlertDialogAction onClick={onConfirm} disabled={pending}>
-            Save anyway
+            {confirmLabel}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

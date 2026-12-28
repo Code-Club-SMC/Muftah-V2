@@ -287,7 +287,7 @@ export function EntryForm({
       chequeNumber: row.chequeNumber.trim() || null,
       chequeDate: row.chequeDate || null,
       paymentDate: saleDate,
-      instantVerify: row.kind !== "cash" && row.kind !== "salary_offset" && row.instantVerify,
+      instantVerify: false,
       digital:
         row.kind === "digital"
           ? { provider: row.provider, senderMobile: row.senderMobile.trim(), senderTitle: row.senderTitle.trim() || null }
@@ -802,22 +802,6 @@ export function EntryForm({
                       <Input type="date" value={row.chequeDate} onChange={(event) => setPayment(index, { chequeDate: event.target.value })} />
                     </Field>
                   </div>
-                )}
-                {row.kind !== "cash" && row.kind !== "salary_offset" && (
-                  <label className="flex items-start gap-2 text-xs md:col-span-4">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5 size-4"
-                      checked={row.instantVerify}
-                      onChange={(event) => setPayment(index, { instantVerify: event.target.checked })}
-                    />
-                    <span>
-                      <span className="font-semibold">Instant verification.</span>{" "}
-                      <span className="text-muted-foreground">
-                        The money is already confirmed in the company account, so finance does not need to verify it.
-                      </span>
-                    </span>
-                  </label>
                 )}
               </div>
             );

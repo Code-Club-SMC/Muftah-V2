@@ -1,3 +1,4 @@
+import { recordIncomingReceipt } from "@/server-functions/finance/incoming-receipts.server";
 import { createServerFn } from "@tanstack/react-start";
 import { createId } from "@paralleldrive/cuid2";
 import {
@@ -168,7 +169,7 @@ export const deletePurchaseRecordFn = createServerFn({ method: "POST" })
             .where(eq(expenses.id, expense.id));
         }
 
-        // 2. Credit selected refund wallet.
+        // 2. Refund into the selected wallet, once approved.
         if (plan.refund.gt(0) && plan.refundWalletId) {
           const amount = plan.refund.toFixed(2);
           const [refundWallet] = await tx
@@ -178,19 +179,14 @@ export const deletePurchaseRecordFn = createServerFn({ method: "POST" })
             .limit(1);
           refundWalletName = refundWallet?.name ?? plan.refundWalletId;
 
-          await tx
-            .update(wallets)
-            .set({ balance: sql`${wallets.balance} + ${amount}` })
-            .where(eq(wallets.id, plan.refundWalletId));
-          await tx.insert(transactions).values({
-            id: createId(),
+          // The refund waits for approval; the account is credited when it is approved.
+          await recordIncomingReceipt(tx, {
+            kind: "purchase_delete_refund",
             walletId: plan.refundWalletId,
-            type: "credit",
             amount,
-            source: "Supplier Refund",
-            referenceId: purchase.id,
             description: `Refund for deleted purchase of ${materialName}`,
-            performedById: userId,
+            referenceId: purchase.id,
+            recordedById: userId,
           });
         }
 

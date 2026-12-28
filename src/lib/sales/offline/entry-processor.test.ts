@@ -175,7 +175,8 @@ describe("offline entry processor", () => {
     ]);
     expect(parsed.invoices[0].parseIssues).toEqual([]);
     expect(parsed.invoices[0].payments[0]).toMatchObject({ notes: "From: HBL (A/C: 123)", instantVerify: true });
-    expect(parsed.invoices[0].paidAmount).toBe(2000);
+    // Even a payment marked as verified waits for approval now.
+    expect(parsed.invoices[0].paidAmount).toBe(0);
   });
 
   it("carries manual free cartons, a changed price and a salary offset onto the parsed invoice", () => {
@@ -204,7 +205,8 @@ describe("offline entry processor", () => {
     expect(invoice.payments[0]).toMatchObject({ method: "expense_offset", expenseType: "salesman_salary", expenseEmployeeId: "emp-1" });
     // The distributor is shipped 3 cartons and billed for the 2 ordered at 900.
     expect(invoice.items[0].dispatchedUnits).toBe(3 * 12);
-    expect([invoice.invoiceAmount, invoice.paidAmount, invoice.outstandingAmount]).toEqual([1800, 1800, 0]);
+    // The salary offset waits for approval like any payment.
+    expect([invoice.invoiceAmount, invoice.paidAmount, invoice.outstandingAmount]).toEqual([1800, 0, 1800]);
   });
 
   it("keeps the printed total so the office can compare it", () => {

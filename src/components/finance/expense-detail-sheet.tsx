@@ -8,6 +8,7 @@ import { getExpenseLockReason } from "@/lib/finance/expense-corrections";
 import { formatRupees, getExpenseTitle } from "@/lib/finance/expense-entry";
 import type { ExpenseFieldValueDisplay, ExpenseListItem } from "@/lib/types/finance-types";
 import { ExpenseHistory } from "./expense-history";
+import { ExpenseStatusBadge } from "./expense-status-badge";
 
 export function ExpenseDetailSheet({
   expense,
@@ -40,6 +41,7 @@ export function ExpenseDetailSheet({
       ["Slip / ref", expense.slipNumber],
       ["Remarks", expense.remarks],
       ["Recorded by", expense.performer?.name ?? null],
+      ["Approved by", expense.status === "approved" && expense.reviewedBy ? expense.reviewedBy.name : null],
     ] satisfies Array<[string, string | null]>
   ).filter((entry): entry is [string, string] => Boolean(entry[1]?.trim()));
 
@@ -65,7 +67,24 @@ export function ExpenseDetailSheet({
               Auto
             </Badge>
           ) : null}
+          <ExpenseStatusBadge expense={expense} />
         </div>
+
+        {!isVoided && expense.status === "pending" ? (
+          <p className="text-sm text-muted-foreground">
+            Waiting for approval. It takes money from the account only once approved on the Expense Approvals page.
+          </p>
+        ) : null}
+        {!isVoided && expense.status === "rejected" ? (
+          <div className="border border-rose-500/30 bg-rose-500/5 p-3 text-sm">
+            <p className="font-semibold">
+              Rejected by {expense.reviewedBy?.name ?? "Unknown"}
+              {expense.reviewedAt ? ` · ${format(new Date(expense.reviewedAt), "d MMM yyyy, h:mm a")}` : ""}
+            </p>
+            {expense.reviewNote ? <p className="text-muted-foreground wrap-break-word">Reason: {expense.reviewNote}</p> : null}
+            <p className="mt-1 text-muted-foreground">No money was taken. Edit it to fix the mistake and send it for approval again.</p>
+          </div>
+        ) : null}
 
         {canManage && !isVoided ? (
           <div className="flex flex-wrap gap-2">

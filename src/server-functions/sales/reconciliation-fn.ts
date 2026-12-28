@@ -175,7 +175,6 @@ export const reconcileSlipFn = createServerFn()
         paymentDate: z.coerce.date().default(() => new Date()),
         sourceRecordId: z.string().trim().min(1).optional(),
         notes: z.string().optional(),
-        instantVerify: z.boolean().optional(),
         expenseType: z.string().optional(),
         expenseEmployeeId: z.string().optional(),
       })
@@ -248,7 +247,6 @@ export const reconcileSlipFn = createServerFn()
           paymentDate: data.paymentDate,
           sourceRecordId: data.sourceRecordId,
           notes: data.notes,
-          instantVerify: data.instantVerify,
           reference: data.reference,
         } : {
           method: data.method,
@@ -261,7 +259,6 @@ export const reconcileSlipFn = createServerFn()
           paymentDate: data.paymentDate,
           sourceRecordId: data.sourceRecordId ?? `recovery-${createId()}`,
           notes: data.notes,
-          instantVerify: data.instantVerify,
         },
       });
 
@@ -522,7 +519,6 @@ export const batchReconcileSlipsFn = createServerFn()
         paymentDate: z.coerce.date().default(() => new Date()),
         sourceRecordId: z.string().trim().min(1).optional(),
         notes: z.string().optional(),
-        instantVerify: z.boolean().optional(),
       })
       .superRefine((row, ctx) => {
         if (
@@ -605,7 +601,6 @@ export const batchReconcileSlipsFn = createServerFn()
                 : `${allocationGroupId}:${slip.invoiceId}`,
             allocationGroupId,
             notes: data.notes,
-            instantVerify: data.instantVerify,
           },
         });
 

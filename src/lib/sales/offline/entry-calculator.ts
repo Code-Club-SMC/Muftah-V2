@@ -550,13 +550,10 @@ export function calculateOfflineEntry(
     });
   });
 
-  // Same split the server uses: cash, salary offsets and instantly-verified funds are paid,
-  // other bank money waits for finance, the rest is still to be paid later.
-  const settled = (value: CalculatedOfflinePayment) =>
-    value.method === "cash" || value.method === "expense_offset" || value.instantVerify;
-  // Distributor freight is recorded as a Transport payment when the invoice posts.
-  const paidAmount = money(payments.filter(settled).reduce((total, value) => total + value.amount, freightPaid));
-  const pendingAmount = money(payments.filter((value) => !settled(value)).reduce((total, value) => total + value.amount, 0));
+  // Same split the server uses: every payment, and the distributor freight recorded as a Transport
+  // payment, waits for approval when the invoice posts; nothing counts as paid until then.
+  const paidAmount = 0;
+  const pendingAmount = money(payments.reduce((total, value) => total + value.amount, freightPaid));
   const outstandingAmount = money(Math.max(0, invoiceAmount - paidAmount));
   const payLaterAmount = money(invoiceAmount - paidAmount - pendingAmount);
   if (money(paidAmount + pendingAmount) > invoiceAmount) issues.push(issue("payments_exceed_invoice", "Payments cannot exceed Invoice Total", "Invoice"));

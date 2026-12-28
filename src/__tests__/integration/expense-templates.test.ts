@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { expenseTemplates } from "@/db/schemas/finance-schema";
 import type { ExpenseTemplate } from "@/lib/types/finance-types";
 import { createExpenseFn } from "@/server-functions/finance-fn";
-import { voidExpenseFn } from "@/server-functions/finance/expense-corrections-fn";
+import { rejectExpenseFn, voidExpenseFn } from "@/server-functions/finance/expense-corrections-fn";
 import {
   archiveExpenseTemplateFn,
   listExpenseTemplatesFn,
@@ -24,7 +24,7 @@ vi.mock("@tanstack/react-start", () => ({ createServerFn: () => {
   };
   return builder;
 } }));
-vi.mock("@/lib/middlewares", () => ({ requireFinanceManageMiddleware: {}, requireFinanceViewMiddleware: {}, requireSuperAdminMiddleware: {} }));
+vi.mock("@/lib/middlewares", () => ({ requireFinanceManageMiddleware: {}, requireFinanceViewMiddleware: {}, requireSuperAdminMiddleware: {}, requireExpenseApproveMiddleware: {}, requireExpenseListMiddleware: {} }));
 vi.mock("@/lib/activity-logger.server", () => ({ logActivityQuiet: vi.fn() }));
 
 // October 2026, which holds EXPENSE_DAY (12 Oct).
@@ -52,6 +52,11 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("expense templates", () => {
       categoryId: f.rent.id, amount: 8500, walletId: f.bank.id, expenseDate: EXPENSE_DAY, templateId,
     }, f.context);
     await call(voidExpenseFn, { expenseId: voided.id, reason: "Entered twice" }, f.context);
+    // Waiting for approval still marks the month as recorded; a rejected one does not.
+    const rejected = await call<{ id: string }>(createExpenseFn, {
+      categoryId: f.rent.id, amount: 8500, walletId: f.bank.id, expenseDate: EXPENSE_DAY, templateId,
+    }, f.context);
+    await call(rejectExpenseFn, { expenseId: rejected.id, reason: "Wrong amount" }, f.approverContext);
 
     const mine = (await call<ExpenseTemplate[]>(listExpenseTemplatesFn, WINDOW, f.context)).find((t) => t.id === templateId);
     expect(mine).toMatchObject({

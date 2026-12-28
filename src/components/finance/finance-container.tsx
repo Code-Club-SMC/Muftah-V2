@@ -132,7 +132,7 @@ export const FinanceContainer = () => {
     .filter((w) => w.type === "bank")
     .reduce((sum, w) => sum + parseFloat(w.balance || "0"), 0);
   const totalExpenses = expenses.data
-    .filter((e) => !e.voidedAt)
+    .filter((e) => !e.voidedAt && e.status === "approved")
     .reduce((sum: number, e) => sum + parseFloat(e.amount || "0"), 0);
 
   return (

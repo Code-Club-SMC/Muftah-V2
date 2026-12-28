@@ -1,7 +1,7 @@
 // src/server-functions/finance/expense-templates-fn.ts
 import { createServerFn } from "@tanstack/react-start";
 import Big from "big.js";
-import { and, asc, eq, gte, inArray, isNull, lte } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, ne } from "drizzle-orm";
 import { parseISO } from "date-fns";
 import { z } from "zod";
 import { db } from "@/db";
@@ -61,6 +61,8 @@ export const listExpenseTemplatesFn = createServerFn()
         and(
           inArray(expenses.templateId, rows.map((row) => row.id)),
           isNull(expenses.voidedAt),
+          // Waiting for approval still counts as recorded, so the reminder is not entered twice.
+          ne(expenses.status, "rejected"),
           gte(expenses.expenseDate, parseISO(data.windowFrom)),
           lte(expenses.expenseDate, parseISO(data.windowTo)),
         ),

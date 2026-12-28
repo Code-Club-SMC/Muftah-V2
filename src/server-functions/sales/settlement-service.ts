@@ -58,7 +58,6 @@ export type ExpenseOffsetPaymentInput = {
 	allocationGroupId?: string;
 	reference?: string;
 	notes?: string;
-	instantVerify?: boolean;
 };
 
 export type RecoveryPaymentInput =
@@ -75,11 +74,14 @@ export type ConfirmPaymentInput = {
 	paymentId: string;
 	actorId: string;
 	effectiveDate: Date;
+	/** Super admins may approve money they recorded themselves; nobody else may. */
+	actorIsSuperAdmin?: boolean;
 };
 
 export type ResolvePaymentInput = {
 	paymentId: string;
 	actorId: string;
+	actorIsSuperAdmin?: boolean;
 	resolution: "returned" | "cancelled";
 	reason: string;
 	paymentDueDate?: Date;
@@ -109,7 +111,6 @@ type PreparedPayment = {
 	sourceRecordId: string | null;
 	allocationGroupId: string | null;
 	notes: string | null;
-	instantVerify?: boolean;
 };
 
 function cleanOptional(value: string | undefined): string | null {
@@ -174,7 +175,6 @@ function preparePayment(input: RecoveryPaymentInput): PreparedPayment {
 			sourceRecordId: cleanOptional(input.sourceRecordId),
 			allocationGroupId: cleanOptional(input.allocationGroupId),
 			notes: cleanOptional(input.notes),
-			instantVerify: true,
 		};
 	}
 
@@ -208,16 +208,7 @@ function preparePayment(input: RecoveryPaymentInput): PreparedPayment {
 		sourceRecordId: cleanOptional(input.sourceRecordId),
 		allocationGroupId: cleanOptional(input.allocationGroupId),
 		notes: cleanOptional(input.notes),
-		instantVerify: Boolean(input.instantVerify),
 	};
-}
-
-function initialStatus(method: PaymentMethod): PaymentStatus {
-	return method === "cash" ||
-		method === "expense_offset" ||
-		method === "customer_credit"
-		? "confirmed"
-		: "pending";
 }
 
 async function lockInvoice(
@@ -343,31 +334,8 @@ async function insertPayment(
 	source: PaymentSource,
 	prepared: PreparedPayment,
 ): Promise<PaymentRecord> {
-	let actualSourceRecordId = prepared.sourceRecordId;
-	if (
-		prepared.method === "expense_offset" &&
-		prepared.expenseType === "salesman_salary" &&
-		prepared.expenseEmployeeId &&
-		!prepared.sourceRecordId
-	) {
-		const [{ id: advanceId }] = await tx
-			.insert(salaryAdvances)
-			.values({
-				employeeId: prepared.expenseEmployeeId,
-				amount: moneyString(prepared.amount),
-				date: prepared.paymentDate.toISOString().split("T")[0],
-				reason: `Salary paid directly by distributor. Reference: Invoice ${invoice.invoiceNumber ?? invoice.id}`,
-				status: "approved",
-				paidAt: prepared.paymentDate,
-			})
-			.returning({ id: salaryAdvances.id });
-		actualSourceRecordId = advanceId;
-	}
-
-	const status = prepared.instantVerify
-		? "confirmed"
-		: initialStatus(prepared.method);
-	const now = new Date();
+	// Every payment waits for approval; the salary advance of a salary offset is made on approval.
+	const status = "pending" as const;
 	const [payment] = await tx
 		.insert(payments)
 		.values({
@@ -383,14 +351,15 @@ async function insertPayment(
 			chequeBank: prepared.chequeBank,
 			chequeDate: prepared.chequeDate,
 			expenseType: prepared.expenseType,
+			expenseEmployeeId: prepared.expenseEmployeeId,
 			recordedById: actorId,
 			paymentDate: prepared.paymentDate,
-			effectiveDate: status === "confirmed" ? prepared.paymentDate : null,
+			effectiveDate: null,
 			source,
-			sourceRecordId: actualSourceRecordId,
+			sourceRecordId: prepared.sourceRecordId,
 			allocationGroupId: prepared.allocationGroupId,
-			confirmedById: status === "confirmed" ? actorId : null,
-			confirmedAt: status === "confirmed" ? now : null,
+			confirmedById: null,
+			confirmedAt: null,
 			notes: prepared.notes,
 		})
 		.returning();
@@ -452,10 +421,7 @@ async function assertProposedSettlement(
 	const proposed = newPayments.map((payment) => ({
 		amount: payment.amount,
 		method: payment.method,
-		status:
-			payment.instantVerify || payment.method === "customer_credit"
-				? ("confirmed" as const)
-				: initialStatus(payment.method),
+		status: "pending" as const,
 	}));
 	const returnedAmount = await getReceivedReturnAmount(tx, invoice.id);
 	const netReceivable = roundMoney(
@@ -645,20 +611,13 @@ export async function createInitialPayments(
 			input.source,
 			prepared,
 		);
-		if (payment.status === "confirmed") {
-			await creditWalletForPayment(tx, payment, input.actorId);
-			await earnCommissionForPayment(tx, payment, input.actorId);
-		}
 		created.push(payment);
 
 		await recordInvoiceTimelineEvent(
 			{
 				invoiceId: invoice.id,
 				eventType: "payment",
-				title:
-					payment.status === "confirmed"
-						? `Paid Amount recorded: PKR ${payment.amount}`
-						: `Payment pending verification: PKR ${payment.amount}`,
+				title: `Payment waiting for approval: PKR ${payment.amount}`,
 				metadata: {
 					paymentId: payment.id,
 					method: payment.method,
@@ -714,20 +673,13 @@ export async function addPaymentsToInvoice(
 			"invoice_creation",
 			prepared,
 		);
-		if (payment.status === "confirmed") {
-			await creditWalletForPayment(tx, payment, input.actorId);
-			await earnCommissionForPayment(tx, payment, input.actorId);
-		}
 		created.push(payment);
 
 		await recordInvoiceTimelineEvent(
 			{
 				invoiceId: invoice.id,
 				eventType: "payment",
-				title:
-					payment.status === "confirmed"
-						? `Paid Amount recorded: PKR ${payment.amount}`
-						: `Payment pending verification: PKR ${payment.amount}`,
+				title: `Payment waiting for approval: PKR ${payment.amount}`,
 				metadata: {
 					paymentId: payment.id,
 					method: payment.method,
@@ -767,11 +719,6 @@ export async function recordRecoveryPayment(
 		source,
 		prepared,
 	);
-	if (payment.status === "confirmed") {
-		await creditWalletForPayment(tx, payment, input.actorId);
-		await earnCommissionForPayment(tx, payment, input.actorId);
-	}
-
 	await recalculateInvoiceSettlement(tx, invoice.id, {
 		actorId: input.actorId,
 	});
@@ -779,10 +726,7 @@ export async function recordRecoveryPayment(
 		{
 			invoiceId: invoice.id,
 			eventType: "payment",
-			title:
-				payment.status === "confirmed"
-					? `Recovery recorded: PKR ${payment.amount}`
-					: `Recovery pending verification: PKR ${payment.amount}`,
+			title: `Recovery waiting for approval: PKR ${payment.amount}`,
 			metadata: {
 				paymentId: payment.id,
 				method: payment.method,
@@ -795,6 +739,67 @@ export async function recordRecoveryPayment(
 		tx,
 	);
 	return payment;
+}
+
+/** Nobody approves or rejects money they recorded themselves, except a super admin. */
+function assertNotOwnPayment(
+	payment: PaymentRecord,
+	actorId: string,
+	actorIsSuperAdmin = false,
+): void {
+	if (payment.recordedById === actorId && !actorIsSuperAdmin) {
+		throw new Error("You cannot approve or reject a payment you recorded yourself.");
+	}
+}
+
+function approvedPaymentTitle(payment: PaymentRecord): string {
+	switch (payment.method) {
+		case "cheque":
+			return `Cheque Cleared: PKR ${payment.amount}`;
+		case "bank_transfer":
+			return `Bank transfer confirmed: PKR ${payment.amount}`;
+		case "cash":
+			return `Cash approved: PKR ${payment.amount}`;
+		case "customer_credit":
+			return `Store credit use approved: PKR ${payment.amount}`;
+		default:
+			return `Expense offset approved: PKR ${payment.amount}`;
+	}
+}
+
+/**
+ * A salary paid by the distributor becomes the salesman's salary advance once the offset is
+ * approved. Returns the source record id the payment should keep.
+ */
+async function createSalaryAdvanceForOffset(
+	tx: SalesTransaction,
+	payment: PaymentRecord,
+	paidAt: Date,
+): Promise<string | null> {
+	if (
+		payment.method !== "expense_offset" ||
+		payment.expenseType !== "salesman_salary" ||
+		!payment.expenseEmployeeId ||
+		payment.sourceRecordId
+	) {
+		return payment.sourceRecordId;
+	}
+	const invoice = await tx.query.invoices.findFirst({
+		where: eq(invoices.id, payment.invoiceId),
+		columns: { id: true, invoiceNumber: true },
+	});
+	const [{ id: advanceId }] = await tx
+		.insert(salaryAdvances)
+		.values({
+			employeeId: payment.expenseEmployeeId,
+			amount: moneyString(Number(payment.amount)),
+			date: payment.paymentDate.toISOString().split("T")[0],
+			reason: `Salary paid directly by distributor. Reference: Invoice ${invoice?.invoiceNumber ?? payment.invoiceId}`,
+			status: "approved",
+			paidAt,
+		})
+		.returning({ id: salaryAdvances.id });
+	return advanceId;
 }
 
 async function findPaymentOrThrow(
@@ -814,8 +819,10 @@ export async function confirmPendingPayment(
 ): Promise<PaymentRecord> {
 	assertValidDate(input.effectiveDate, "Effective date");
 	const current = await findPaymentOrThrow(tx, input.paymentId);
+	assertNotOwnPayment(current, input.actorId, input.actorIsSuperAdmin);
 	await lockInvoice(tx, current.invoiceId);
 	const now = new Date();
+	const sourceRecordId = await createSalaryAdvanceForOffset(tx, current, input.effectiveDate);
 
 	const [changed] = await tx
 		.update(payments)
@@ -824,6 +831,7 @@ export async function confirmPendingPayment(
 			effectiveDate: input.effectiveDate,
 			confirmedById: input.actorId,
 			confirmedAt: now,
+			sourceRecordId,
 		})
 		.where(
 			and(eq(payments.id, input.paymentId), eq(payments.status, "pending")),
@@ -841,10 +849,7 @@ export async function confirmPendingPayment(
 		{
 			invoiceId: changed.invoiceId,
 			eventType: "payment",
-			title:
-				changed.method === "cheque"
-					? `Cheque Cleared: PKR ${changed.amount}`
-					: `Bank transfer confirmed: PKR ${changed.amount}`,
+			title: approvedPaymentTitle(changed),
 			metadata: { paymentId: changed.id, method: changed.method },
 			actorId: input.actorId,
 			eventDate: input.effectiveDate,
@@ -865,6 +870,7 @@ export async function resolvePendingPayment(
 	}
 
 	const current = await findPaymentOrThrow(tx, input.paymentId);
+	assertNotOwnPayment(current, input.actorId, input.actorIsSuperAdmin);
 	await lockInvoice(tx, current.invoiceId);
 	if (input.resolution === "returned" && current.method !== "cheque") {
 		throw new Error("Only a cheque can be marked Cheque Returned");
@@ -885,6 +891,17 @@ export async function resolvePendingPayment(
 		.returning();
 	if (!changed) throw new Error("Payment is no longer pending");
 
+	// Store credit set aside for a rejected payment goes back to the customer.
+	if (changed.method === "customer_credit") {
+		await restoreCustomerCreditForReversedPayment(tx, {
+			paymentId: changed.id,
+			invoiceId: changed.invoiceId,
+			customerId: changed.customerId,
+			performedById: input.actorId,
+			reason,
+		});
+	}
+
 	if (input.paymentDueDate) {
 		await tx
 			.update(invoices)
@@ -903,7 +920,7 @@ export async function resolvePendingPayment(
 			title:
 				input.resolution === "returned"
 					? `Cheque Returned: PKR ${changed.amount}`
-					: `Pending payment cancelled: PKR ${changed.amount}`,
+					: `Payment rejected: PKR ${changed.amount}`,
 			description:
 				input.resolution === "returned"
 					? `Bank did not clear this cheque. ${reason}`

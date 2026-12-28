@@ -46,9 +46,17 @@ export function planExpenseWalletChanges(
   ];
 }
 
-export function describeExpenseCorrection(kind: "correction" | "void", expenseDate: Date | string): string {
+export function describeExpenseCorrection(
+  kind: "correction" | "void" | "approval" | "reopen",
+  expenseDate: Date | string,
+): string {
   const day = format(new Date(expenseDate), "d MMM yyyy");
-  return kind === "void" ? `Void of expense of ${day}` : `Correction to expense of ${day}`;
+  switch (kind) {
+    case "void": return `Void of expense of ${day}`;
+    case "approval": return `Approved expense of ${day}`;
+    case "reopen": return `Expense of ${day} edited, back to waiting for approval`;
+    default: return `Correction to expense of ${day}`;
+  }
 }
 
 export function describeWalletChange(change: WalletChange, walletName: string): string {

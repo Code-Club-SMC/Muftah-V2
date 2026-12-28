@@ -154,8 +154,34 @@ describe.skipIf(!hasTestDatabase)("invoice settlement service", () => {
 			}),
 		);
 
-		expect(cashPayment?.status).toBe("confirmed");
+		// Every payment, cash included, waits for approval.
+		expect(cashPayment?.status).toBe("pending");
 		expect(bankPayment?.status).toBe("pending");
+		await expectSettlement({
+			paidAmount: "0.00",
+			outstandingAmount: "100.00",
+			cashBalance: "0.00",
+			bankBalance: "0.00",
+		});
+
+		// Nobody approves money they recorded, except a super admin.
+		await expect(
+			db.transaction((tx) =>
+				service.confirmPendingPayment(tx, {
+					paymentId: cashPayment!.id,
+					actorId: userId,
+					effectiveDate: new Date("2026-08-10T12:00:00+05:00"),
+				}),
+			),
+		).rejects.toThrow("recorded yourself");
+		await db.transaction((tx) =>
+			service.confirmPendingPayment(tx, {
+				paymentId: cashPayment!.id,
+				actorId: userId,
+				actorIsSuperAdmin: true,
+				effectiveDate: new Date("2026-08-10T12:00:00+05:00"),
+			}),
+		);
 		await expectSettlement({
 			paidAmount: "20.00",
 			outstandingAmount: "80.00",
@@ -168,6 +194,7 @@ describe.skipIf(!hasTestDatabase)("invoice settlement service", () => {
 				service.confirmPendingPayment(tx, {
 					paymentId: bankPayment!.id,
 					actorId: userId,
+					actorIsSuperAdmin: true,
 					effectiveDate: new Date("2026-08-11T09:00:00+05:00"),
 				}),
 			),
@@ -175,6 +202,7 @@ describe.skipIf(!hasTestDatabase)("invoice settlement service", () => {
 				service.confirmPendingPayment(tx, {
 					paymentId: bankPayment!.id,
 					actorId: userId,
+					actorIsSuperAdmin: true,
 					effectiveDate: new Date("2026-08-11T09:00:00+05:00"),
 				}),
 			),
@@ -222,6 +250,7 @@ describe.skipIf(!hasTestDatabase)("invoice settlement service", () => {
 			service.resolvePendingPayment(tx, {
 				paymentId: cheque.id,
 				actorId: userId,
+				actorIsSuperAdmin: true,
 				resolution: "returned",
 				reason: "Test bank did not clear it",
 			}),

@@ -83,6 +83,10 @@ async function pay(tx: Tx, f: Fixture, invoiceId: string, amount: number, method
       ? { method: "cash", walletId: f.cash.id, amount, paymentDate }
       : { method: "cheque", walletId: f.bank.id, amount, paymentDate, chequeNumber: `CHQ-${randomUUID().slice(0, 6)}`, chequeBank: "HBL", chequeDate: paymentDate },
   ] });
+  // Cash waits for approval like everything else; approve it on the day it was paid.
+  if (method === "cash") {
+    return confirmPendingPayment(tx, { paymentId: payment.id, actorId: f.actor.id, actorIsSuperAdmin: true, effectiveDate: paymentDate });
+  }
   return payment;
 }
 
@@ -170,7 +174,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("recovery-based commission", () 
       expect(cheque.status).toBe("pending");
       expect(await ledger(tx, invoice.id)).toEqual([]);
       const cleared = new Date("2026-11-03T12:00:00+05:00");
-      await confirmPendingPayment(tx, { paymentId: cheque.id, actorId: f.actor.id, effectiveDate: cleared });
+      await confirmPendingPayment(tx, { paymentId: cheque.id, actorId: f.actor.id, actorIsSuperAdmin: true, effectiveDate: cleared });
       const rows = await ledger(tx, invoice.id);
       expect(rows.map((r) => [r.amount, r.entryDate.toISOString()])).toEqual([["1000.00", cleared.toISOString()]]);
     });
@@ -215,7 +219,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("recovery-based commission", () 
     await withFixture(async (tx, f) => {
       const { invoice } = await deliverOrder(tx, f, 5000);
       const cheque = await pay(tx, f, invoice.id, 200000, "cheque");
-      await confirmPendingPayment(tx, { paymentId: cheque.id, actorId: f.actor.id, effectiveDate: new Date("2026-10-10T10:00:00+05:00") });
+      await confirmPendingPayment(tx, { paymentId: cheque.id, actorId: f.actor.id, actorIsSuperAdmin: true, effectiveDate: new Date("2026-10-10T10:00:00+05:00") });
       const bounced = new Date("2026-11-05T10:00:00+05:00");
       await reverseConfirmedPayment(tx, { paymentId: cheque.id, actorId: f.actor.id, effectiveDate: bounced, reason: "Cheque bounced" });
       expect((await ledger(tx, invoice.id)).map((r) => [r.kind, r.bearer, r.baseAmount, r.amount, r.entryDate.toISOString()])).toEqual([
@@ -297,7 +301,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("recovery-based commission", () 
       const { collectPayslipCommission, markPayslipCommissionPaid } = await import("@/server-functions/sales/recovery-commission-service");
       const { invoice } = await deliverOrder(tx, f, 5000);
       const cheque = await pay(tx, f, invoice.id, 200000, "cheque");
-      await confirmPendingPayment(tx, { paymentId: cheque.id, actorId: f.actor.id, effectiveDate: new Date("2026-10-10T10:00:00+05:00") });
+      await confirmPendingPayment(tx, { paymentId: cheque.id, actorId: f.actor.id, actorIsSuperAdmin: true, effectiveDate: new Date("2026-10-10T10:00:00+05:00") });
       const october = await collectPayslipCommission(tx, f.booker.id, new Date("2026-11-01T00:00:00+05:00"));
       expect(october.settlement.payable).toBe(4000);
       await markPayslipCommissionPaid(tx, october.entryIds, "payslip-oct");

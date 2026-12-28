@@ -168,7 +168,7 @@ function InvoiceDetailContent({ invoiceId }: { invoiceId: string }) {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <KpiCard label="Total Amount" value={PKR(Number(invoice.totalPrice))} icon={Receipt} theme="emerald" />
         <KpiCard label="Paid Amount" value={PKR(paidAmount)} icon={Banknote} theme="blue" />
-        <KpiCard label="Pending Verification" value={PKR(pendingAmount)} icon={Clock} theme="violet" />
+        <KpiCard label="Waiting for Approval" value={PKR(pendingAmount)} icon={Clock} theme="violet" />
         <KpiCard label="Outstanding Amount" value={PKR(outstandingAmount)} icon={AlertTriangle} theme={outstandingAmount === 0 ? "emerald" : "rose"} />
       </div>
 
@@ -649,7 +649,7 @@ function paymentMethodLabel(method: string, expenseType?: string | null) {
 }
 
 function paymentStatusLabel(status: string) {
-  if (status === "pending") return "Pending Verification";
+  if (status === "pending") return "Waiting for Approval";
   if (status === "returned") return "Cheque Returned";
   return status.charAt(0).toUpperCase() + status.slice(1);
 }

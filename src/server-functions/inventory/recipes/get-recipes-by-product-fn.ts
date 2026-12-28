@@ -18,6 +18,8 @@ export const getRecipesByProductFn = createServerFn()
         name: true,
         containersPerCarton: true,
         estimatedCostPerContainer: true,
+        fillAmount: true,
+        fillUnit: true,
       },
     });
   });

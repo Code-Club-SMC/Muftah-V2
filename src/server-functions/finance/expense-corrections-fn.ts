@@ -5,13 +5,13 @@ import { z } from "zod";
 import { db } from "@/db";
 import { expenseEdits, expenseFieldValues, expenses, wallets } from "@/db/schemas/finance-schema";
 import { logActivityQuiet } from "@/lib/activity-logger.server";
-import { requireFinanceManageMiddleware } from "@/lib/middlewares";
+import { requireExpenseApproveMiddleware, requireFinanceManageMiddleware } from "@/lib/middlewares";
 import {
   describeExpenseCorrection,
   diffExpenseSnapshots,
   getExpenseLockReason,
-  planExpenseWalletChanges,
 } from "@/lib/finance/expense-corrections";
+import { getExpenseReviewBlock } from "@/lib/finance/expense-status";
 import type { ExpenseEditChange } from "@/lib/types/finance-types";
 import {
   applyWalletChange,
@@ -64,8 +64,9 @@ async function ensureWalletMoveLogged(
 }
 
 /**
- * Edit a manual expense at any time. Money differences are corrected on the account today,
- * and the change is logged with old and new values.
+ * Edit a manual expense at any time. A real change sends it back to waiting for approval:
+ * if it was approved, its money goes back to the account today until it is approved again.
+ * The change is logged with old and new values.
  */
 export const updateExpenseFn = createServerFn()
   .middleware([requireFinanceManageMiddleware])
@@ -101,20 +102,6 @@ export const updateExpenseFn = createServerFn()
 
       const expenseDate = parseExpenseDate(data.expenseDate);
       const amount = new Big(data.amount).toFixed(2);
-      const description = describeExpenseCorrection("correction", current.expenseDate);
-      // Same lock order for every writer (by account id), so two crossing account moves cannot deadlock.
-      const changes = planExpenseWalletChanges(
-        { walletId: current.walletId, amount: current.amount },
-        { walletId: data.walletId, amount },
-      ).sort((left, right) => left.walletId.localeCompare(right.walletId));
-      for (const change of changes) {
-        await applyWalletChange(tx, change, {
-          allowOverdraw: data.allowOverdraw,
-          performedById: userId,
-          referenceId: current.id,
-          description,
-        });
-      }
 
       await tx
         .update(expenses)
@@ -147,6 +134,25 @@ export const updateExpenseFn = createServerFn()
       );
       if (edits.length === 0) return { changed: false };
 
+      // Any real change sends the expense back for approval. An approved one gives its money
+      // back to the account it was charged to; approval charges the new amount again.
+      if (current.status === "approved") {
+        await applyWalletChange(
+          tx,
+          { walletId: current.walletId, type: "credit", amount: new Big(current.amount).toFixed(2) },
+          {
+            allowOverdraw: true,
+            performedById: userId,
+            referenceId: current.id,
+            description: describeExpenseCorrection("reopen", current.expenseDate),
+          },
+        );
+      }
+      await tx
+        .update(expenses)
+        .set({ status: "pending", reviewedAt: null, reviewedById: null, reviewNote: null })
+        .where(eq(expenses.id, current.id));
+
       await tx.insert(expenseEdits).values({ expenseId: current.id, editedById: userId, changes: edits });
 
       logActivityQuiet({
@@ -155,14 +161,17 @@ export const updateExpenseFn = createServerFn()
         entityType: "expense",
         actorId: context.authContext.session.user.id,
         actorName: context.authContext.session.user.name,
-        description: `Edited expense: ${edits.map((e) => e.field).join(", ")}`,
+        description: `Edited expense (back to waiting for approval): ${edits.map((e) => e.field).join(", ")}`,
       });
 
       return { changed: true };
     });
   });
 
-/** Void a manual expense: the money goes back to its account today; the row stays, marked voided. */
+/**
+ * Void a manual expense; the row stays, marked voided. If it was approved, its money goes back
+ * to its account today. A pending or rejected one never took money, so nothing moves.
+ */
 export const voidExpenseFn = createServerFn()
   .middleware([requireFinanceManageMiddleware])
   .inputValidator(
@@ -177,17 +186,20 @@ export const voidExpenseFn = createServerFn()
     return await db.transaction(async (tx) => {
       const current = await lockCorrectableExpense(tx, data.expenseId);
 
-      // The current amount and account already include every earlier correction.
-      const voidTransactionId = await applyWalletChange(
-        tx,
-        { walletId: current.walletId, type: "credit", amount: new Big(current.amount).toFixed(2) },
-        {
-          allowOverdraw: true,
-          performedById: userId,
-          referenceId: current.id,
-          description: describeExpenseCorrection("void", current.expenseDate),
-        },
-      );
+      // Only an approved expense took money; the current amount and account include every correction.
+      const voidTransactionId =
+        current.status === "approved"
+          ? await applyWalletChange(
+              tx,
+              { walletId: current.walletId, type: "credit", amount: new Big(current.amount).toFixed(2) },
+              {
+                allowOverdraw: true,
+                performedById: userId,
+                referenceId: current.id,
+                description: describeExpenseCorrection("void", current.expenseDate),
+              },
+            )
+          : null;
 
       const [voided] = await tx
         .update(expenses)
@@ -205,5 +217,106 @@ export const voidExpenseFn = createServerFn()
       });
 
       return voided;
+    });
+  });
+
+/** Locks the expense row and checks this reviewer may decide on it. */
+async function lockReviewableExpense(
+  tx: Tx,
+  expenseId: string,
+  reviewer: { id: string; permissions: Set<string> },
+) {
+  const [current] = await tx.select().from(expenses).where(eq(expenses.id, expenseId)).for("update");
+  if (!current) throw new Error("Expense not found");
+  const block = getExpenseReviewBlock(current, { id: reviewer.id, isSuperAdmin: reviewer.permissions.has("*") });
+  if (block) throw new Error(block);
+  return current;
+}
+
+/**
+ * Approve a waiting expense: its account is charged now. Taking the account below zero needs
+ * `allowOverdraw: true`, which the page sends after the reviewer confirms.
+ */
+export const approveExpenseFn = createServerFn()
+  .middleware([requireExpenseApproveMiddleware])
+  .inputValidator(
+    z.object({
+      expenseId: z.string().min(1),
+      allowOverdraw: z.boolean().optional().default(false),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    const userId = context.session.user.id;
+
+    return await db.transaction(async (tx) => {
+      const current = await lockReviewableExpense(tx, data.expenseId, {
+        id: userId,
+        permissions: context.authContext.permissions,
+      });
+
+      await applyWalletChange(
+        tx,
+        { walletId: current.walletId, type: "debit", amount: new Big(current.amount).toFixed(2) },
+        {
+          allowOverdraw: data.allowOverdraw,
+          performedById: userId,
+          referenceId: current.id,
+          description: describeExpenseCorrection("approval", current.expenseDate),
+        },
+      );
+
+      const [approved] = await tx
+        .update(expenses)
+        .set({ status: "approved", reviewedAt: new Date(), reviewedById: userId, reviewNote: null })
+        .where(eq(expenses.id, current.id))
+        .returning();
+
+      logActivityQuiet({
+        module: "finance",
+        action: "updated",
+        entityType: "expense",
+        actorId: context.authContext.session.user.id,
+        actorName: context.authContext.session.user.name,
+        description: `Approved expense of ${current.amount} for ${current.description || current.payee || current.category}`,
+      });
+
+      return approved;
+    });
+  });
+
+/** Reject a waiting expense with a reason. No money moves; the recorder can fix it and send it again by editing. */
+export const rejectExpenseFn = createServerFn()
+  .middleware([requireExpenseApproveMiddleware])
+  .inputValidator(
+    z.object({
+      expenseId: z.string().min(1),
+      reason: z.string().trim().min(3, "Please give a reason").max(500),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    const userId = context.session.user.id;
+
+    return await db.transaction(async (tx) => {
+      const current = await lockReviewableExpense(tx, data.expenseId, {
+        id: userId,
+        permissions: context.authContext.permissions,
+      });
+
+      const [rejected] = await tx
+        .update(expenses)
+        .set({ status: "rejected", reviewedAt: new Date(), reviewedById: userId, reviewNote: data.reason })
+        .where(eq(expenses.id, current.id))
+        .returning();
+
+      logActivityQuiet({
+        module: "finance",
+        action: "updated",
+        entityType: "expense",
+        actorId: context.authContext.session.user.id,
+        actorName: context.authContext.session.user.name,
+        description: `Rejected expense of ${current.amount}: ${data.reason}`,
+      });
+
+      return rejected;
     });
   });

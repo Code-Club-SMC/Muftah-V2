@@ -14,6 +14,7 @@ import { listByProducts, loadItemByProducts, lockByProductMaterial } from "@/lib
 import { requireFinanceManageMiddleware, requireFinanceViewMiddleware } from "@/lib/middlewares";
 import { reportDateBounds, reportMonth } from "@/lib/report-dates";
 import { parseExpenseDate, type Tx } from "./expense-writes.server";
+import { recordIncomingReceipt, withdrawIncomingReceipt } from "./incoming-receipts.server";
 
 const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Invalid month");
 
@@ -91,6 +92,7 @@ export const getByProductsFn = createServerFn()
         recordedBy: user.name,
         voidedAt: otherIncome.voidedAt,
         voidReason: otherIncome.voidReason,
+        transactionId: otherIncome.transactionId,
       })
       .from(otherIncome)
       .leftJoin(wallets, eq(otherIncome.walletId, wallets.id))
@@ -98,10 +100,18 @@ export const getByProductsFn = createServerFn()
       .where(and(gte(otherIncome.incomeDate, fromDate!), lte(otherIncome.incomeDate, toDate!)))
       .orderBy(desc(otherIncome.incomeDate), desc(otherIncome.createdAt));
 
+    // Only approved sales (money in the account) count in the total.
     const total = rows
-      .filter((row) => row.voidedAt === null)
+      .filter((row) => row.voidedAt === null && row.transactionId !== null)
       .reduce((sum, row) => sum.plus(row.amount), new Big(0));
-    return { byProducts: await listByProducts(), rows, total: total.toFixed(2) };
+    return {
+      byProducts: await listByProducts(),
+      rows: rows.map(({ transactionId, ...row }) => ({
+        ...row,
+        waitingApproval: row.voidedAt === null && transactionId === null,
+      })),
+      total: total.toFixed(2),
+    };
   });
 
 export const createByProductSaleFn = createServerFn()
@@ -143,14 +153,8 @@ export const createByProductSaleFn = createServerFn()
         throw new Error(`Only ${Math.max(byProduct.inHand, 0)} ${byProduct.label} in hand`);
       }
 
-      const transactionId = await moveWalletMoney(tx, {
-        walletId: data.walletId,
-        type: "credit",
-        amount,
-        referenceId: id,
-        performedById: userId,
-        description: `By-product sale: ${byProduct.label}`,
-      });
+      const wallet = await tx.query.wallets.findFirst({ where: eq(wallets.id, data.walletId), columns: { id: true } });
+      if (!wallet) throw new Error("Account not found");
 
       const [row] = await tx
         .insert(otherIncome)
@@ -167,10 +171,19 @@ export const createByProductSaleFn = createServerFn()
           amount,
           note: data.note || null,
           walletId: data.walletId,
-          transactionId,
           performedById: userId,
         })
         .returning();
+
+      // The containers are set aside now; the money enters the account once approved.
+      await recordIncomingReceipt(tx, {
+        kind: "by_product_sale",
+        walletId: data.walletId,
+        amount,
+        description: `By-product sale: ${byProduct.label}`,
+        referenceId: id,
+        recordedById: userId,
+      });
 
       logActivityQuiet({
         module: "finance",
@@ -179,7 +192,7 @@ export const createByProductSaleFn = createServerFn()
         entityId: id,
         actorId: context.authContext.session.user.id,
         actorName: context.authContext.session.user.name,
-        description: `Sold ${data.quantity} ${byProduct.label} for ${amount}`,
+        description: `Sold ${data.quantity} ${byProduct.label} for ${amount}, waiting for approval`,
       });
 
       return row;
@@ -206,14 +219,19 @@ export const voidByProductSaleFn = createServerFn()
       if (!current) throw new Error("Sale not found");
       if (current.voidedAt) throw new Error("This entry is already voided");
 
-      const voidTransactionId = await moveWalletMoney(tx, {
-        walletId: current.walletId,
-        type: "debit",
-        amount: current.amount,
-        referenceId: current.id,
-        performedById: userId,
-        description: `Void of by-product sale: ${current.itemName}`,
-      });
+      // A sale still waiting for approval never credited the account: withdraw it, nothing moves.
+      const receipt = await withdrawIncomingReceipt(tx, "by_product_sale", current.id, userId, `Sale voided: ${data.reason}`);
+      const received = current.transactionId !== null || (receipt !== null && receipt.status === "approved");
+      const voidTransactionId = received
+        ? await moveWalletMoney(tx, {
+            walletId: current.walletId,
+            type: "debit",
+            amount: current.amount,
+            referenceId: current.id,
+            performedById: userId,
+            description: `Void of by-product sale: ${current.itemName}`,
+          })
+        : null;
 
       const [voided] = await tx
         .update(otherIncome)

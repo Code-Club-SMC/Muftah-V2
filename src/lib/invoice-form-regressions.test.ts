@@ -531,7 +531,7 @@ describe("invoice create/edit regressions", () => {
     expect(source).toContain('form.setFieldValue("payments", [');
     expect(source).toContain("amount: Number(Math.max(0, totalPayable - freightPaidNow).toFixed(2))");
     expect(source).toContain("Paid Amount");
-    expect(source).toContain("Pending Verification");
+    expect(source).toContain("Waiting for Approval");
     expect(source).toContain("Outstanding Amount");
     expect(source).toContain("FieldLabel>Discount<");
     expect(source).toContain("Taken off the items total.");

@@ -589,7 +589,7 @@ export async function loadContext(
         where: and(
           gte(expenses.expenseDate, fromDate),
           lte(expenses.expenseDate, toDate),
-          isNull(expenses.voidedAt),
+          isNull(expenses.voidedAt), eq(expenses.status, "approved"),
         ),
       })
       .then((rows) =>
@@ -1452,7 +1452,7 @@ async function buildFinanceReconciliation(
         where: and(
           gte(expenses.expenseDate, range.fromDate),
           lte(expenses.expenseDate, range.toDate),
-          isNull(expenses.voidedAt),
+          isNull(expenses.voidedAt), eq(expenses.status, "approved"),
         ),
       })
       .then((rows) =>

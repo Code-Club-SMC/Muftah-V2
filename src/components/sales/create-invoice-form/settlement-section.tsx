@@ -409,7 +409,7 @@ export const SettlementSection = ({
 							{[
 								["Invoice Total", breakdown.invoiceTotal],
 								["Paid Amount", breakdown.paidAmount],
-								["Pending Verification", breakdown.pendingAmount],
+								["Waiting for Approval", breakdown.pendingAmount],
 								["Outstanding Amount", breakdown.outstandingAmount],
 							].map(([label, amount]) => (
 								<div key={label} className="flex flex-col gap-1 bg-card p-3">

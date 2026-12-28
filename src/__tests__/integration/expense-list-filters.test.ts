@@ -16,7 +16,7 @@ vi.mock("@tanstack/react-start", () => ({ createServerFn: () => {
   };
   return builder;
 } }));
-vi.mock("@/lib/middlewares", () => ({ requireFinanceManageMiddleware: {}, requireFinanceViewMiddleware: {}, requireSuperAdminMiddleware: {} }));
+vi.mock("@/lib/middlewares", () => ({ requireFinanceManageMiddleware: {}, requireFinanceViewMiddleware: {}, requireSuperAdminMiddleware: {}, requireExpenseApproveMiddleware: {}, requireExpenseListMiddleware: {} }));
 vi.mock("@/lib/activity-logger.server", () => ({ logActivityQuiet: vi.fn() }));
 
 const call = <T,>(fn: unknown, data: unknown, context: unknown) => (fn as (input: unknown) => Promise<T>)({ data, context });
@@ -27,7 +27,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("expense list filters", () => {
     const add = (categoryId: string, walletId: string, payee: string, amount: number) =>
       call<{ id: string }>(createExpenseFn, { categoryId, walletId, payee, amount, expenseDate: EXPENSE_DAY }, f.context);
     await add(f.fuel.id, f.cash.id, `Shell Pump ${f.id}`, 100);
-    await add(f.rent.id, f.bank.id, `Landlord ${f.id}`, 200);
+    const rent = await add(f.rent.id, f.bank.id, `Landlord ${f.id}`, 200);
+    await f.approve(rent.id);
     const voided = await add(f.rent.id, f.cash.id, `Landlord ${f.id}`, 300);
     await call(voidExpenseFn, { expenseId: voided.id, reason: "Twice" }, f.context);
 
@@ -39,16 +40,22 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("expense list filters", () => {
     expect((await list({ ...both, walletId: f.cash.id })).total).toBe(2);
     expect((await list({ ...both, payee: `landlord ${f.id}`.toUpperCase() })).total).toBe(2);
     expect((await list({ ...both, payee: "100%_" })).total).toBe(0);
-    // Voided rows stay in the list (struck through) but not in the money total.
+    // Voided and waiting rows stay in the list but not in the money total.
     expect(await kpis({ ...both, payee: `Landlord ${f.id}` })).toMatchObject({ totalRecords: 1, totalCash: 200 });
+    expect(await kpis(both)).toMatchObject({ totalRecords: 1, totalCash: 200 });
+    // The approvals queue: waiting only, voided left out.
+    expect((await list({ ...both, status: "pending" })).data.map((row) => row.amount)).toEqual(["100.00"]);
   });
 
   it("sums this month and last month and names the top 3 categories, voided left out", async () => {
     const f = await expenseFixture();
     // Summary is company-wide and rows stay in titan_test, so each run uses its own far-future year.
     const year = 2100 + Math.floor(Math.random() * 7000);
-    const add = (categoryId: string, amount: number, day: string) =>
-      call<{ id: string }>(createExpenseFn, { categoryId, walletId: f.bank.id, amount, expenseDate: day }, f.context);
+    const add = async (categoryId: string, amount: number, day: string) => {
+      const created = await call<{ id: string }>(createExpenseFn, { categoryId, walletId: f.bank.id, amount, expenseDate: day }, f.context);
+      await f.approve(created.id);
+      return created;
+    };
     await add(f.fuel.id, 1000, `${year}-03-05T05:00:00.000Z`);
     await add(f.rent.id, 5000, `${year}-03-06T05:00:00.000Z`);
     const voided = await add(f.rent.id, 9000, `${year}-03-07T05:00:00.000Z`);

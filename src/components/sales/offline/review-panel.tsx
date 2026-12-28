@@ -327,11 +327,7 @@ function Payments({
           const replacementWalletId = replacements[payment.id];
           const detail = [
             payment.reference ?? payment.chequeNumber,
-            payment.method !== "cash" && payment.method !== "expense_offset"
-              ? payment.instantVerify
-                ? "verified instantly"
-                : "pending verification"
-              : null,
+            "waits for approval",
             payment.notes,
           ]
             .filter(Boolean)
