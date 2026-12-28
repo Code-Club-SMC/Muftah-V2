@@ -24,6 +24,10 @@ import { cn } from "@/lib/utils";
 import { packagingUnit } from "@/lib/inventory/material-units";
 import { packagingKindLabel } from "@/lib/inventory/packaging-kind";
 
+// A sticker can be saved with the sticker role or only with the sticker kind; both belong on the Stickers tab.
+const isSticker = (material: { type: string; packagingKind?: string | null } | null | undefined) =>
+  material?.type === "sticker" || material?.packagingKind === "sticker";
+
 // ── Animation Variants ─────────────────────────────────────────────────────
 
 const containerVariants: Variants = {
@@ -123,11 +127,11 @@ export const FactoryFloorContainer = () => {
     .map((s) => ({ ...s, warehouse: { name: factoryFloor.name, isActive: factoryFloor.isActive } }));
 
   const packagingMaterials = factoryFloor.materialStock
-    .filter((s) => s.packagingMaterialId !== null && s.packagingMaterial?.type !== "sticker" && Number(s.quantity) > 0)
+    .filter((s) => s.packagingMaterialId !== null && !isSticker(s.packagingMaterial) && Number(s.quantity) > 0)
     .map((s) => ({ ...s, warehouse: { name: factoryFloor.name, isActive: factoryFloor.isActive } }));
 
   const stickers = factoryFloor.materialStock
-    .filter((s) => s.packagingMaterialId !== null && s.packagingMaterial?.type === "sticker" && Number(s.quantity) > 0)
+    .filter((s) => s.packagingMaterialId !== null && isSticker(s.packagingMaterial) && Number(s.quantity) > 0)
     .map((s) => ({ ...s, warehouse: { name: factoryFloor.name, isActive: factoryFloor.isActive } }));
 
   const kindOf = (item: (typeof packagingMaterials)[number]) =>

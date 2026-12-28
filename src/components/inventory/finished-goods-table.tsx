@@ -371,7 +371,9 @@ export const FinishedGoodsTable = ({
     )
     .filter(
       (item) => canAdjustOutside || item.quantityCartons > 0 || item.quantityContainers > 0,
-    );
+    )
+    // Newest stock movement first, so the latest packed product sits on top.
+    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 
   if (filteredData.length === 0 && data.length === 0) {
     const selectedWarehouseName = warehouses.find(
