@@ -5,6 +5,7 @@ import { editBatchProducedFn } from "@/server-functions/manufacturing/mixing/edi
 import { moveLeftoverFn, undoLeftoverMoveFn } from "@/server-functions/manufacturing/packaging/move-leftover-fn";
 import { recordBatchPackingFn } from "@/server-functions/manufacturing/packaging/record-batch-packing-fn";
 import { getOpenFilmRollsFn } from "@/server-functions/manufacturing/packaging/get-open-film-rolls-fn";
+import { returnFilmRollFn } from "@/server-functions/manufacturing/packaging/return-film-roll-fn";
 import { invalidateStockQueries } from "@/lib/inventory/invalidate-stock";
 
 export function useBatchPacking(mixingRunId: string) {
@@ -44,6 +45,21 @@ export function useRefreshBatchPacking() {
 // Read-only list of film rolls on the machine.
 export function useOpenFilmRolls() {
   return useQuery({ queryKey: ["film-rolls", "open"], queryFn: () => getOpenFilmRollsFn() });
+}
+
+// Takes an unfinished roll off the machine and back into stock.
+export function useReturnFilmRoll() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (rollId: string) => returnFilmRollFn({ data: { rollId } }),
+    retry: false,
+    onSuccess: () =>
+      Promise.all([
+        invalidateStockQueries(client),
+        client.invalidateQueries({ queryKey: ["film-rolls"] }),
+        client.invalidateQueries({ queryKey: ["batch-packing"] }),
+      ]),
+  });
 }
 
 export function useRecordBatchPacking() {
