@@ -50,6 +50,45 @@ const stageCondition: Record<WorkstationStage, SQL> = {
   closed: sql`${mixingRuns.status} in ('failed', 'cancelled')`,
 };
 
+// Batch ID or formula name, anywhere in the text, any case. % and _ are matched as typed.
+const batchSearchCondition = (search: string) => {
+  const pattern = `%${search.replace(/[\\%_]/g, (char) => `\\${char}`)}%`;
+  return sql`(${ilike(mixingRuns.batchId, pattern)} or exists (
+    select 1 from ${formulas} where ${formulas.id} = ${mixingRuns.formulaId} and ${ilike(formulas.name, pattern)}))`;
+};
+
+// Without a production read permission, a person sees only the batches assigned to them.
+const onlyOwnRuns = (permissions: Parameters<typeof hasPermission>[0]) =>
+  !hasPermission(permissions, "manufacturing.run.manage") &&
+  !hasPermission(permissions, "manufacturing.run.read") &&
+  !hasPermission(permissions, "manufacturing.view");
+
+const stageSql = sql<WorkstationStage>`case
+  when ${stageCondition.scheduled} then 'scheduled'
+  when ${stageCondition.mixing} then 'mixing'
+  when ${stageCondition.to_pack} then 'to_pack'
+  when ${stageCondition.done} then 'done'
+  else 'closed' end`;
+
+// Suggestions while typing in the workstation search: a few matching batches and the tab each sits in.
+export const getMixingRunSuggestionsFn = createServerFn()
+  .middleware([requireProductionWorkReadMiddleware])
+  .inputValidator(z.object({ search: z.string().trim().min(1).max(100) }))
+  .handler(async ({ data, context }) => {
+    const conditions = [batchSearchCondition(data.search)];
+    if (onlyOwnRuns(context.authContext.permissions)) {
+      conditions.push(eq(mixingRuns.operatorId, context.session.user.id));
+    }
+    const rows = await db
+      .select({ id: mixingRuns.id, batchId: mixingRuns.batchId, formulaName: formulas.name, stage: stageSql })
+      .from(mixingRuns)
+      .leftJoin(formulas, eq(mixingRuns.formulaId, formulas.id))
+      .where(and(...conditions))
+      .orderBy(desc(mixingRuns.createdAt), desc(mixingRuns.id))
+      .limit(8);
+    return rows;
+  });
+
 const getMixingRunsSchema = z
   .object({
     page: z.number().int().positive().default(1),
@@ -84,9 +123,7 @@ export const getMixingRunsFn = createServerFn()
 
     const conditions = [];
 
-    if (data.search) {
-      conditions.push(ilike(mixingRuns.batchId, `%${data.search}%`));
-    }
+    if (data.search?.trim()) conditions.push(batchSearchCondition(data.search.trim()));
 
     if (data.status) {
       conditions.push(eq(mixingRuns.status, data.status));
@@ -97,17 +134,7 @@ export const getMixingRunsFn = createServerFn()
     const dates = productionDateBounds(data);
     if (dates.from) conditions.push(gte(mixingRuns.createdAt, dates.from));
     if (dates.to) conditions.push(lt(mixingRuns.createdAt, dates.to));
-    if (
-      !hasPermission(
-        context.authContext.permissions,
-        "manufacturing.run.manage",
-      ) &&
-      !hasPermission(
-        context.authContext.permissions,
-        "manufacturing.run.read",
-      ) &&
-      !hasPermission(context.authContext.permissions, "manufacturing.view")
-    ) {
+    if (onlyOwnRuns(context.authContext.permissions)) {
       conditions.push(eq(mixingRuns.operatorId, context.session.user.id));
     }
 

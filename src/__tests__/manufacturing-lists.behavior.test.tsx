@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   formulas: vi.fn(),
   mixing: vi.fn(),
+  suggestions: vi.fn(),
   jobs: vi.fn(),
 }));
 vi.mock("@/server-functions/manufacturing/formulas/get-formulas-fn", () => ({
@@ -20,6 +21,7 @@ vi.mock("@/server-functions/manufacturing/formulas/get-formulas-fn", () => ({
 }));
 vi.mock("@/server-functions/manufacturing/mixing/get-mixing-runs-fn", () => ({
   getMixingRunsFn: mocks.mixing,
+  getMixingRunSuggestionsFn: mocks.suggestions,
 }));
 vi.mock(
   "@/server-functions/manufacturing/packaging/get-paginated-packaging-allocations-fn",
@@ -165,6 +167,7 @@ const settled = () =>
 describe("manufacturing lists", () => {
   afterEach(cleanup);
   beforeEach(() => {
+    mocks.suggestions.mockReset().mockResolvedValue([]);
     mocks.formulas.mockReset().mockImplementation(async ({ data }) => {
       const matching = formulas.filter(
         (formula) =>
@@ -308,15 +311,58 @@ describe("manufacturing lists", () => {
     expect(mocks.mixing).toHaveBeenLastCalledWith({
       data: expect.objectContaining({ page: 2, stage: "mixing" }),
     });
-    fireEvent.change(screen.getByLabelText("Search assigned mixing batches"), {
-      target: { value: "A0011" },
+    const input = screen.getByLabelText("Search assigned mixing batches");
+    fireEvent.change(input, { target: { value: "A0011" } });
+    // Typing alone does not search the list.
+    expect(mocks.mixing).not.toHaveBeenCalledWith({
+      data: expect.objectContaining({ search: "A0011" }),
     });
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() =>
       expect(mocks.mixing).toHaveBeenLastCalledWith({
         data: expect.objectContaining({ page: 1, search: "A0011" }),
       }),
     );
     await screen.findByText("#A0011");
+  });
+
+  it("suggests matching batches while typing and opens the picked batch's tab", async () => {
+    const onStageChange = vi.fn();
+    mocks.suggestions.mockResolvedValue([
+      { id: "r3", batchId: "A0003", formulaName: "S-Wash", stage: "done" },
+    ]);
+    mount(<MixingOperatorInterface stage="mixing" onStageChange={onStageChange} />);
+    const input = await screen.findByLabelText("Search assigned mixing batches");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: "a03" } });
+    const option = await screen.findByRole("option", { name: /A0003/ });
+    expect(mocks.suggestions).toHaveBeenCalledWith({ data: { search: "a03" } });
+    expect(option.textContent).toContain("Done");
+    fireEvent.mouseDown(option);
+    expect(onStageChange).toHaveBeenCalledWith("done");
+    await waitFor(() =>
+      expect(mocks.mixing).toHaveBeenLastCalledWith({
+        data: expect.objectContaining({ search: "A0003" }),
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Search assigned mixing batches") as HTMLInputElement).value,
+      ).toBe("A0003"),
+    );
+  });
+
+  it("searches the list when Enter is pressed", async () => {
+    mocks.suggestions.mockResolvedValue([]);
+    mount(<MixingOperatorInterface />);
+    const input = await screen.findByLabelText("Search assigned mixing batches");
+    fireEvent.change(input, { target: { value: "A0011" } });
+    fireEvent.submit(input.closest("form")!);
+    await waitFor(() =>
+      expect(mocks.mixing).toHaveBeenLastCalledWith({
+        data: expect.objectContaining({ page: 1, search: "A0011" }),
+      }),
+    );
   });
 
   it("shows a tab per stage with its count and loads the picked tab from page 1", async () => {

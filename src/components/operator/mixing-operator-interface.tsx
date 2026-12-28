@@ -1,6 +1,6 @@
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   Card,
   CardContent,
@@ -12,12 +12,14 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { FieldLabel } from "@/components/ui/field";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
+  getMixingRunSuggestionsFn,
   getMixingRunsFn,
   type WorkstationStage,
 } from "@/server-functions/manufacturing/mixing/get-mixing-runs-fn";
+import { cn } from "@/lib/utils";
 import { GenericEmpty } from "@/components/custom/empty";
 import { FailedBatchesToSettleBanner } from "@/components/mixing/failed-batches-to-settle-banner";
 
@@ -50,6 +52,8 @@ export const MixingOperatorInterface = ({
   onStageChange,
 }: Props) => {
   const [page, setPage] = useState(1);
+  // What is typed, and the search the list uses: the list changes only on Enter, Search or a picked suggestion.
+  const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
   const [localStage, setLocalStage] = useState<WorkstationStage>("mixing");
   const stage = controlledStage ?? localStage;
@@ -63,26 +67,28 @@ export const MixingOperatorInterface = ({
     onStageChange?.(next);
     setPage(1);
   };
+  const runSearch = (value: string) => {
+    setDraft(value);
+    setSearch(value.trim());
+    setPage(1);
+  };
   const activeTab = tabs.find((tab) => tab.value === stage)!;
   return (
     <div className="flex flex-col gap-6">
       <FailedBatchesToSettleBanner linkTo="operator" />
-      <FieldGroup className="max-w-lg">
-        <Field>
-          <FieldLabel htmlFor="batch-search">Find a batch</FieldLabel>
-          <Input
-            id="batch-search"
-            aria-label="Search assigned mixing batches"
-            placeholder="Search batch ID or formula…"
-            value={search}
-            className="h-12"
-            onChange={(event) => {
-              setSearch(event.target.value);
-              setPage(1);
-            }}
-          />
-        </Field>
-      </FieldGroup>
+      <BatchSearch
+        value={draft}
+        onChange={(value) => {
+          setDraft(value);
+          // Clearing the box shows every batch again.
+          if (!value.trim() && search) runSearch("");
+        }}
+        onSearch={() => runSearch(draft)}
+        onPick={(suggestion) => {
+          runSearch(suggestion.batchId);
+          if (suggestion.stage !== stage) changeStage(suggestion.stage);
+        }}
+      />
       <Tabs
         value={stage}
         onValueChange={(value) => changeStage(value as WorkstationStage)}
@@ -192,3 +198,141 @@ export const MixingOperatorInterface = ({
     </div>
   );
 };
+
+type Suggestion = Awaited<ReturnType<typeof getMixingRunSuggestionsFn>>[number];
+
+const stageLabel = Object.fromEntries(tabs.map((tab) => [tab.value, tab.label])) as Record<WorkstationStage, string>;
+
+function BatchSearch({
+  value,
+  onChange,
+  onSearch,
+  onPick,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onSearch: () => void;
+  onPick: (suggestion: Suggestion) => void;
+}) {
+  const listId = useId();
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  // Ask for suggestions only after typing stops for a moment.
+  const [typed, setTyped] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setTyped(value.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [value]);
+  const { data: suggestions = [] } = useQuery({
+    queryKey: ["operator-mixing-runs", "suggestions", typed],
+    queryFn: () => getMixingRunSuggestionsFn({ data: { search: typed } }),
+    enabled: typed.length > 0,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  });
+  const shown = open && value.trim() ? suggestions : [];
+  const isOpen = shown.length > 0;
+  const highlighted = activeIndex < shown.length ? activeIndex : -1;
+  const close = () => {
+    setOpen(false);
+    setActiveIndex(-1);
+  };
+  const pick = (suggestion: Suggestion) => {
+    onPick(suggestion);
+    close();
+  };
+  const submit = () => {
+    onSearch();
+    close();
+  };
+
+  return (
+    <form
+      role="search"
+      className="flex max-w-lg flex-col gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+    >
+      <FieldLabel htmlFor="batch-search">Find a batch</FieldLabel>
+      <div className="flex gap-2">
+        <div className="relative flex-1">
+          <Input
+            id="batch-search"
+            role="combobox"
+            aria-label="Search assigned mixing batches"
+            aria-autocomplete="list"
+            aria-expanded={isOpen}
+            aria-controls={isOpen ? listId : undefined}
+            aria-activedescendant={highlighted >= 0 ? `${listId}-${highlighted}` : undefined}
+            placeholder="Search batch ID or formula…"
+            autoComplete="off"
+            value={value}
+            className="h-12"
+            onChange={(event) => {
+              onChange(event.target.value);
+              setOpen(true);
+              setActiveIndex(-1);
+            }}
+            onFocus={() => setOpen(true)}
+            onBlur={close}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                if (!isOpen) return;
+                event.preventDefault();
+                const step = event.key === "ArrowDown" ? 1 : -1;
+                setActiveIndex((current) => (current + step + shown.length) % shown.length);
+              } else if (event.key === "Enter" && highlighted >= 0) {
+                event.preventDefault();
+                pick(shown[highlighted]);
+              } else if (event.key === "Escape" && isOpen) {
+                event.preventDefault();
+                close();
+              }
+            }}
+          />
+          {isOpen ? (
+            <ul
+              id={listId}
+              role="listbox"
+              aria-label="Matching batches"
+              className="absolute z-50 mt-1 max-h-72 w-full overflow-y-auto border border-border bg-popover shadow-md"
+            >
+              {shown.map((suggestion, index) => (
+                <li
+                  key={suggestion.id}
+                  id={`${listId}-${index}`}
+                  role="option"
+                  aria-selected={index === highlighted}
+                  className={cn(
+                    "flex cursor-pointer items-center justify-between gap-3 px-3 py-2 text-sm hover:bg-muted",
+                    index === highlighted && "bg-muted",
+                  )}
+                  // mouseDown (not click) so it runs before the input's blur hides the list.
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    pick(suggestion);
+                  }}
+                >
+                  <span className="min-w-0 truncate">
+                    <span className="font-medium">#{suggestion.batchId}</span>
+                    {suggestion.formulaName ? (
+                      <span className="text-muted-foreground"> · {suggestion.formulaName}</span>
+                    ) : null}
+                  </span>
+                  <Badge variant="secondary" className="shrink-0">
+                    {stageLabel[suggestion.stage]}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+        <Button type="submit" className="h-12">
+          Search
+        </Button>
+      </div>
+    </form>
+  );
+}
