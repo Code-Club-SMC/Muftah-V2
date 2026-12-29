@@ -40,12 +40,17 @@ import {
   MapPin,
   Phone,
   RefreshCw,
+  Plus,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatPKR } from "@/lib/currency-format";
 import { generateDistributorLedgerFn } from "@/server-functions/sales/ledger-fn";
 import { DatePickerWithRange } from "@/components/custom/date-range-picker";
 import { LedgerPrintExport } from "@/components/sales/ledger-print-export";
+import { LedgerAdjustmentFormDialog } from "@/components/sales/ledger-adjustment-form-dialog";
+import { LedgerAdjustmentsPanel } from "@/components/sales/ledger-adjustments-panel";
+import { useViewerAccess } from "@/hooks/use-viewer-access";
+import { hasPermission } from "@/lib/rbac";
 import type {
   LedgerEntry,
   DistributorLedgerResponse,
@@ -74,7 +79,13 @@ function DistributorLedgerPage() {
   const [search, setSearch] = useState("");
   const sortBy: "date" = "date";
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
-  const [typeFilter, setTypeFilter] = useState<"all" | "invoice" | "payment" | "return">("all");
+  const [typeFilter, setTypeFilter] = useState<
+    "all" | "invoice" | "payment" | "return" | "refund" | "adjustment"
+  >("all");
+  const [addingAdjustment, setAddingAdjustment] = useState(false);
+  const { data: viewerAccess } = useViewerAccess();
+  const canManageAdjustments =
+    !!viewerAccess && hasPermission(viewerAccess.permissions, "sales.ledger-adjustments.manage");
   const [expandedInvoiceId, setExpandedInvoiceId] = useState<string | null>(null);
   const [searchInput, setSearchInput] = useState("");
 
@@ -199,6 +210,11 @@ function DistributorLedgerPage() {
 
   return (
     <div className="space-y-6">
+      <LedgerAdjustmentFormDialog
+        open={addingAdjustment}
+        onOpenChange={setAddingAdjustment}
+        customerId={customerId}
+      />
       {/* Header */}
       <div className="flex flex-wrap items-start gap-4">
         <Button
@@ -256,6 +272,12 @@ function DistributorLedgerPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          {canManageAdjustments && (
+            <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setAddingAdjustment(true)}>
+              <Plus className="size-4" />
+              Add adjustment
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="sm"
@@ -313,6 +335,7 @@ function DistributorLedgerPage() {
                 <SelectItem value="payment">Payments Only</SelectItem>
                 <SelectItem value="return">Returns Only</SelectItem>
                 <SelectItem value="refund">Refunds Only</SelectItem>
+                <SelectItem value="adjustment">Adjustments Only</SelectItem>
               </SelectContent>
             </Select>
         </div>
@@ -508,8 +531,15 @@ function DistributorLedgerPage() {
               <StatRow label="Net Returns" value={summary.periodReturns} />
               <StatRow label="Invoices" value={summary.invoiceCount} isCount />
               <StatRow label="Payments" value={summary.paymentCount} isCount />
+              {summary.adjustmentCount > 0 && (
+                <>
+                  <StatRow label="Adjustment Debits" value={summary.periodAdjustmentDebits} />
+                  <StatRow label="Adjustment Credits" value={summary.periodAdjustmentCredits} />
+                </>
+              )}
             </div>
           </div>
+          <LedgerAdjustmentsPanel customerId={customerId} canManage={canManageAdjustments} />
         </div>
       </div>
     </div>
@@ -572,6 +602,7 @@ function LedgerTableRow({
   const isInvoice = entry.type === "invoice";
   const isReturn = entry.type === "return";
   const isRefund = entry.type === "refund";
+  const adjustment = entry.type === "adjustment" ? entry : null;
   const pay = entry.type === "payment" ? entry : null;
   const isCreditApplied =
     entry.type === "payment" &&
@@ -603,7 +634,17 @@ function LedgerTableRow({
           {format(new Date(entry.date), "dd MMM yyyy")}
         </TableCell>
         <TableCell className="text-sm">
-          {isInvoice ? (
+          {adjustment ? (
+            <div className="space-y-1">
+              <div className="font-medium text-violet-700 dark:text-violet-400">
+                Adjustment <span className="font-mono">{adjustment.number}</span>
+                <span className="text-muted-foreground font-normal">
+                  {" "}· {adjustment.direction === "debit" ? "Debit, owes more" : "Credit, owes less"}
+                </span>
+              </div>
+              <div className="text-xs text-muted-foreground">Reason: {adjustment.reason}</div>
+            </div>
+          ) : isInvoice ? (
             <div className="space-y-1">
               <div>
                 Invoice <strong>#{entry.invoiceNumber}</strong>
@@ -731,7 +772,9 @@ function LedgerTableRow({
               ? formatPKR(entry.amount, false)
               : pay && !isCreditApplied
                 ? formatPKR(pay.amount, false)
-                : "—"}
+                : adjustment?.direction === "credit"
+                  ? formatPKR(adjustment.amount, false)
+                  : "—"}
         </TableCell>
         <TableCell className="text-sm tabular-nums text-right font-medium">
           {isInvoice
@@ -740,7 +783,9 @@ function LedgerTableRow({
               ? formatPKR(entry.amount, false)
               : isRefund && entry.eventKind === "refund"
                 ? formatPKR(entry.amount, false)
-                : "—"}
+                : adjustment?.direction === "debit"
+                  ? formatPKR(adjustment.amount, false)
+                  : "—"}
         </TableCell>
         <TableCell className="text-sm tabular-nums text-right font-semibold">
           {formatBalance(entry.runningBalance)}
