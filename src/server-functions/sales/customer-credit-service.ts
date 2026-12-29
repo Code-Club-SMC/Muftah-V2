@@ -224,6 +224,115 @@ export async function issuePaymentOverageCredit(
   return { lotId, balanceAfter: newBalance };
 }
 
+/** Store credit from an approved credit ledger adjustment. It has its own credit note number. */
+export async function issueLedgerAdjustmentCredit(
+  tx: DbOrTx,
+  input: {
+    customerId: string;
+    adjustmentNumber: string;
+    amount: number;
+    performedById: string;
+  },
+): Promise<{ lotId: string; creditNoteNumber: string }> {
+  const creditAmount = roundMoney(input.amount);
+  if (creditAmount <= 0) throw new Error("Store credit amount must be greater than zero");
+
+  const customer = await lockCustomerRow(tx, input.customerId);
+  const newBalance = roundMoney(new Big(customer.creditBalance).plus(creditAmount).toNumber());
+  const creditNoteNumber = await allocateNextCreditNoteNumber(tx);
+
+  await tx
+    .update(customers)
+    .set({ creditBalance: moneyString(newBalance) })
+    .where(eq(customers.id, input.customerId));
+
+  const lotId = createId();
+  await tx.insert(customerCreditLots).values({
+    id: lotId,
+    customerId: input.customerId,
+    sourceType: "ledger_adjustment",
+    sourceReturnId: null,
+    sourceInvoiceId: null,
+    sourcePaymentId: null,
+    creditNoteNumber,
+    originalAmount: moneyString(creditAmount),
+    remainingAmount: moneyString(creditAmount),
+    appliedAmount: "0.00",
+    refundedAmount: "0.00",
+    reclaimedAmount: "0.00",
+  });
+
+  await tx.insert(customerCreditMovements).values({
+    id: createId(),
+    customerId: input.customerId,
+    creditLotId: lotId,
+    type: "issued",
+    amount: moneyString(creditAmount),
+    signedDelta: moneyString(creditAmount),
+    balanceAfter: moneyString(newBalance),
+    creditNoteNumber,
+    notes: `Ledger adjustment ${input.adjustmentNumber}`,
+    performedById: input.performedById,
+  });
+
+  return { lotId, creditNoteNumber };
+}
+
+/**
+ * Takes back the unused part of a ledger adjustment's store credit and closes its credit note.
+ * The caller has already reversed the adjustment's own uses of it; any other use blocks this.
+ */
+export async function voidLedgerAdjustmentCredit(
+  tx: DbOrTx,
+  input: { lotId: string; adjustmentNumber: string; performedById: string; reason: string },
+): Promise<void> {
+  const [lot] = await tx
+    .select()
+    .from(customerCreditLots)
+    .where(eq(customerCreditLots.id, input.lotId))
+    .for("update");
+  if (!lot) throw new Error("Store credit of this adjustment was not found");
+  if (lot.voidedAt) return;
+  if (roundMoney(lot.appliedAmount) > 0 || roundMoney(lot.refundedAmount) > 0) {
+    throw new Error(
+      `Store credit ${lot.creditNoteNumber ?? ""} from ${input.adjustmentNumber} is still in use. Undo that first.`,
+    );
+  }
+
+  const customer = await lockCustomerRow(tx, lot.customerId);
+  const take = roundMoney(lot.remainingAmount);
+  const newBalance = roundMoney(new Big(customer.creditBalance).minus(take).toNumber());
+  if (newBalance < 0) throw new Error("Customer store credit is lower than this adjustment's credit");
+
+  await tx
+    .update(customerCreditLots)
+    .set({
+      remainingAmount: "0.00",
+      reclaimedAmount: moneyString(roundMoney(new Big(lot.reclaimedAmount).plus(take).toNumber())),
+      voidedAt: new Date(),
+    })
+    .where(eq(customerCreditLots.id, lot.id));
+
+  if (take > 0) {
+    await tx
+      .update(customers)
+      .set({ creditBalance: moneyString(newBalance) })
+      .where(eq(customers.id, lot.customerId));
+    await tx.insert(customerCreditMovements).values({
+      id: createId(),
+      customerId: lot.customerId,
+      creditLotId: lot.id,
+      type: "void_unapplied",
+      amount: moneyString(take),
+      signedDelta: moneyString(-take),
+      balanceAfter: moneyString(newBalance),
+      creditNoteNumber: lot.creditNoteNumber,
+      notes: `Ledger adjustment ${input.adjustmentNumber} undone: ${input.reason}`,
+      performedById: input.performedById,
+    });
+  }
+}
+
 export async function applyCustomerCreditToPayment(
   tx: DbOrTx,
   input: {
@@ -233,6 +342,8 @@ export async function applyCustomerCreditToPayment(
     amount: number;
     performedById: string;
     notes?: string | null;
+    /** Take the credit from this credit note only, instead of the oldest ones first. */
+    creditLotId?: string;
   },
 ): Promise<{ balanceAfter: number }> {
   const applyAmount = roundMoney(input.amount);
@@ -246,7 +357,10 @@ export async function applyCustomerCreditToPayment(
     );
   }
 
-  const activeLots = await lockActiveCustomerLots(tx, input.customerId);
+  const lockedLots = await lockActiveCustomerLots(tx, input.customerId);
+  const activeLots = input.creditLotId
+    ? lockedLots.filter((lot) => lot.id === input.creditLotId)
+    : lockedLots;
   const plan = selectFifoAllocations(applyAmount, activeLots);
   const newBalance = roundMoney(new Big(currentBalance).minus(applyAmount).toNumber());
 

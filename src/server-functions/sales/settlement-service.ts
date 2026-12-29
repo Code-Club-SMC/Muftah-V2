@@ -89,6 +89,8 @@ export type ResolvePaymentInput = {
 
 export type ReversePaymentInput = {
 	paymentId: string;
+	/** Only the ledger adjustment that made a payment may reverse it. */
+	fromLedgerAdjustment?: boolean;
 	actorId: string;
 	effectiveDate: Date;
 	reason: string;
@@ -333,6 +335,7 @@ async function insertPayment(
 	actorId: string,
 	source: PaymentSource,
 	prepared: PreparedPayment,
+	creditLotId?: string,
 ): Promise<PaymentRecord> {
 	// Every payment waits for approval; the salary advance of a salary offset is made on approval.
 	const status = "pending" as const;
@@ -372,6 +375,7 @@ async function insertPayment(
 			amount: prepared.amount,
 			performedById: actorId,
 			notes: prepared.notes ?? `Applied to Invoice #${invoice.invoiceNumber ?? invoice.id}`,
+			creditLotId,
 		});
 	}
 	return payment;
@@ -741,6 +745,57 @@ export async function recordRecoveryPayment(
 	return payment;
 }
 
+/** Store-credit payments made by a ledger adjustment carry this prefix in their source record id. */
+export const LEDGER_ADJUSTMENT_PAYMENT_PREFIX = "ledger-adjustment:";
+
+export type SettleInvoiceFromAdjustmentInput = {
+	invoiceId: string;
+	adjustmentId: string;
+	adjustmentNumber: string;
+	creditLotId: string;
+	amount: number;
+	paymentDate: Date;
+	/** Who recorded the adjustment; the payment counts as recorded by them. */
+	recordedById: string;
+	approverId: string;
+	approverIsSuperAdmin: boolean;
+};
+
+/**
+ * An approved credit ledger adjustment pays an open invoice from its own store credit note. The
+ * payment is recorded and approved at once, by the adjustment's recorder and approver, through the
+ * same path as any other store-credit payment.
+ */
+export async function settleInvoiceFromLedgerAdjustment(
+	tx: SalesTransaction,
+	input: SettleInvoiceFromAdjustmentInput,
+): Promise<PaymentRecord> {
+	const invoice = await lockInvoice(tx, input.invoiceId);
+	const prepared = preparePayment({
+		method: "customer_credit",
+		amount: input.amount,
+		paymentDate: input.paymentDate,
+		sourceRecordId: `${LEDGER_ADJUSTMENT_PAYMENT_PREFIX}${input.adjustmentId}:${input.invoiceId}:${createId()}`,
+		notes: `Ledger adjustment ${input.adjustmentNumber}`,
+	});
+	await assertProposedSettlement(tx, invoice, [prepared]);
+	const pending = await insertPayment(
+		tx,
+		invoice,
+		input.recordedById,
+		"adjustment",
+		prepared,
+		input.creditLotId,
+	);
+	await recalculateInvoiceSettlement(tx, invoice.id, { actorId: input.approverId });
+	return confirmPendingPayment(tx, {
+		paymentId: pending.id,
+		actorId: input.approverId,
+		actorIsSuperAdmin: input.approverIsSuperAdmin,
+		effectiveDate: input.paymentDate,
+	});
+}
+
 /** Nobody approves or rejects money they recorded themselves, except a super admin. */
 function assertNotOwnPayment(
 	payment: PaymentRecord,
@@ -949,6 +1004,14 @@ export async function reverseConfirmedPayment(
 	}
 
 	const current = await findPaymentOrThrow(tx, input.paymentId);
+	if (
+		current.sourceRecordId?.startsWith(LEDGER_ADJUSTMENT_PAYMENT_PREFIX) &&
+		!input.fromLedgerAdjustment
+	) {
+		throw new Error(
+			"This store credit was used by a ledger adjustment. Edit or delete the adjustment instead.",
+		);
+	}
 	if (current.method === "expense_offset") {
 		throw new Error(
 			"Expense offsets must be reversed from the linked expense workflow",
