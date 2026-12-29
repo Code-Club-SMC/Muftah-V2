@@ -1,4 +1,4 @@
-import { createServerFn } from "@tanstack/react-start";
+import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import {
   and,
@@ -674,7 +674,7 @@ async function buildLedger(customerIds: string[], query: LedgerQuery) {
  * The distributor's ledger balance just before and just after an approved adjustment,
  * for its printed voucher. Null when it is not a ledger line (not approved).
  */
-export async function getAdjustmentLedgerBalances(
+async function getAdjustmentLedgerBalancesImpl(
   customerId: string,
   adjustmentId: string,
   adjustmentDay: string,
@@ -687,6 +687,9 @@ export async function getAdjustmentLedgerBalances(
   const signed = entry.direction === "debit" ? entry.amount : -entry.amount;
   return { before: roundMoney(entry.runningBalance - signed), after: entry.runningBalance };
 }
+
+// Server-only so the ledger pages, which import this file, keep the database code out of the browser.
+export const getAdjustmentLedgerBalances = createServerOnlyFn(getAdjustmentLedgerBalancesImpl);
 
 function paginateLedger(entries: LedgerEntry[], query: LedgerQuery) {
   const filteredEntries = filterAndSortEntries(entries, query);

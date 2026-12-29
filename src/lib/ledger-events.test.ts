@@ -11,7 +11,7 @@ vi.mock("@tanstack/react-start", () => ({ createServerFn: () => {
     handler: (fn: Function) => (input: { data: unknown }) => fn({ data: validate(input.data), context: {} }),
   };
   return builder;
-} }));
+}, createServerOnlyFn: <T>(fn: T) => fn }));
 vi.mock("@tanstack/react-start/server", () => ({ getRequestHeaders: () => ({}) }));
 vi.mock("@/lib/middlewares", () => ({ requireSalesViewMiddleware: {} }));
 vi.mock("@/db", () => ({ db: {

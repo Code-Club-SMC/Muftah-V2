@@ -20,11 +20,11 @@ export function formatAdjustmentNumber(sequence: number): string {
 export const ledgerAdjustmentFieldsSchema = z.object({
   direction: z.enum(["debit", "credit"]),
   amount: z
-    .number()
-    .finite()
+    .number({ error: "Enter the amount in rupees, for example 500" })
+    .finite("Enter the amount in rupees, for example 500")
     .gt(0, "Amount must be more than 0")
     .refine((value) => roundMoney(value) === value, "Amount can have at most two decimals"),
-  adjustmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD"),
+  adjustmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick a date"),
   reason: z
     .string()
     .trim()
