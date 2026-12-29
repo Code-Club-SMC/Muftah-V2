@@ -8,6 +8,7 @@ import { parseISO, isValid } from "date-fns";
 import { createId } from "@paralleldrive/cuid2";
 import { logActivityQuiet } from "@/lib/activity-logger.server";
 import { leavesRateGroups } from "@/lib/sales/rate-groups";
+import { nextDistributorAccountNumber } from "./distributor-account-number.server";
 
 // ── Shared sort config ─────────────────────────────────────────────────────
 const customerSortFields = {
@@ -58,10 +59,12 @@ export const createCustomerFn = createServerFn()
     }).parse(input),
   )
   .handler(async ({ data, context }) => {
-    const [inserted] = await db
+    const [inserted] = await db.transaction(async (tx) => tx
       .insert(customers)
       .values({
         id: createId(),
+        accountNumber:
+          data.customerType === "distributor" ? await nextDistributorAccountNumber(tx) : null,
         name: normalizeRequiredText(data.name),
         mobileNumber: normalizeOptionalText(data.mobileNumber),
         cnic: normalizeOptionalText(data.cnic),
@@ -74,7 +77,7 @@ export const createCustomerFn = createServerFn()
         creditLimit: normalizeDecimalString(data.creditLimit, "0"),
         creditHold: data.creditHold ?? false,
       })
-      .returning();
+      .returning());
 
     logActivityQuiet({
       module: "sales",
@@ -419,11 +422,24 @@ export const updateCustomerFn = createServerFn()
       sanitizedUpdates.creditHold = updates.creditHold;
     }
 
-    const [updated] = await db
-      .update(customers)
-      .set(sanitizedUpdates)
-      .where(eq(customers.id, id))
-      .returning();
+    const [updated] = await db.transaction(async (tx) => {
+      // A customer that becomes a distributor gets the next account number, once.
+      if (updates.customerType === "distributor") {
+        const [current] = await tx
+          .select({ accountNumber: customers.accountNumber })
+          .from(customers)
+          .where(eq(customers.id, id))
+          .for("update");
+        if (current && current.accountNumber == null) {
+          sanitizedUpdates.accountNumber = await nextDistributorAccountNumber(tx);
+        }
+      }
+      return tx
+        .update(customers)
+        .set(sanitizedUpdates)
+        .where(eq(customers.id, id))
+        .returning();
+    });
 
     if (!updated) {
       throw new Error("Customer not found");

@@ -47,6 +47,8 @@ interface LedgerPrintExportProps {
     name: string;
     city?: string | null;
     mobileNumber?: string | null;
+    /** Distributors only. Left blank on the print when there is none. */
+    accountNumber?: number | null;
   };
   loadEntriesForExport?: (exportType: ExportMode) => Promise<LedgerEntry[]>;
   watermark?: string;
@@ -94,6 +96,9 @@ export function LedgerPrintExport({
       if (entry.isStoreCreditApplied || entry.method === "customer_credit") return 0;
       return entry.amount;
     }
+    if (entry.type === "adjustment") {
+      return entry.direction === "credit" ? entry.amount : 0;
+    }
     return 0;
   };
 
@@ -101,8 +106,12 @@ export function LedgerPrintExport({
     if (entry.type === "invoice") return entry.totalPrice;
     if (entry.type === "return" && entry.eventKind === "void") return entry.amount;
     if (entry.type === "refund" && entry.eventKind === "refund") return entry.amount;
+    if (entry.type === "adjustment" && entry.direction === "debit") return entry.amount;
     return 0;
   };
+
+  const adjustmentTitle = (direction: "debit" | "credit") =>
+    direction === "debit" ? "Adjustment (Debit, owes more)" : "Adjustment (Credit, owes less)";
 
   const resolveExportEntries = async (exportType: ExportMode) => {
     if (!loadEntriesForExport) {
@@ -136,6 +145,7 @@ export function LedgerPrintExport({
           const isInvoice = entry.type === "invoice";
           const isReturn = entry.type === "return";
           const isRefund = entry.type === "refund";
+          const adjustment = entry.type === "adjustment" ? entry : null;
           const pay = entry.type === "payment" ? entry : null;
           const isStoreCreditApplied =
             Boolean(pay?.isStoreCreditApplied) || pay?.method === "customer_credit";
@@ -153,7 +163,9 @@ export function LedgerPrintExport({
 
           const methodLabel = pay ? ledgerPaymentMethodLabel(pay) : "";
 
-          const titleDesc = isInvoice
+          const titleDesc = adjustment
+            ? adjustmentTitle(adjustment.direction)
+            : isInvoice
             ? `Sales Invoice #${entry.invoiceNumber}`
             : isReturn
               ? `Sales Return${entry.eventKind === "void" ? " Void" : ""} #${entry.returnNumber}`
@@ -165,7 +177,9 @@ export function LedgerPrintExport({
                     ? `Payment (Cheque #${escapeHtml(pay.chequeNumber || "—")}${pay.chequeBank ? ` · ${escapeHtml(pay.chequeBank)}` : ""})`
                     : `Payment (${escapeHtml(methodLabel)}${pay?.walletName ? ` · ${escapeHtml(pay.walletName)}` : ""})`;
 
-          const subDesc = isInvoice
+          const subDesc = adjustment
+            ? `Reason: ${escapeHtml(adjustment.reason)}`
+            : isInvoice
             ? `${entry.warehouseName ? `${escapeHtml(entry.warehouseName)} · ` : ""}Paid Amount: ${fmtPKR(entry.paidAmount)} · Returned Amount: ${fmtPKR(entry.returnedAmount)} · Outstanding Amount: ${fmtPKR(entry.outstandingAmount)}`
             : isReturn
               ? `Invoice #${entry.invoiceNumber} · Reason: ${escapeHtml(entry.reason)}${entry.condition ? ` · Condition: ${escapeHtml(entry.condition)}` : ""}${entry.creditNoteNumber ? ` · CN: ${escapeHtml(entry.creditNoteNumber)}` : ""}`
@@ -177,7 +191,9 @@ export function LedgerPrintExport({
 
           const desc = `<div style="font-weight:600;color:#1e293b;">${titleDesc}</div><div style="font-size:10px;color:#64748b;margin-top:1px;">${subDesc}</div>`;
 
-          const vrNo = isInvoice
+          const vrNo = adjustment
+            ? adjustment.number
+            : isInvoice
             ? entry.invoiceNumber
             : isReturn
               ? `${entry.eventKind === "void" ? "VOID" : "RET"}-${entry.returnNumber ?? "—"}`
@@ -261,7 +277,7 @@ export function LedgerPrintExport({
           <h1 style="font-size:20px;font-weight:700;font-style:italic;margin-bottom:8px;color:#000;">Accounts Ledger</h1>
           <div style="display:flex;justify-content:space-between;font-size:11px;line-height:1.6;color:#111;">
             <div>
-              <div><strong style="display:inline-block;width:80px;">Account No:</strong> ${customerInfo?.name ? customerInfo.name.replace(/[^0-9]/g, "") || "334000409" : "334000409"}</div>
+              <div><strong style="display:inline-block;width:80px;">Account No:</strong> ${customerInfo?.accountNumber ?? ""}</div>
               <div><strong style="display:inline-block;width:80px;">Title:</strong> ${customerInfo?.name || "Customer"}${customerInfo?.city ? ` - ${customerInfo.city}` : ""}</div>
               <div><strong style="display:inline-block;width:80px;">Date From:</strong> ${dateFrom} &nbsp;&nbsp;&nbsp;&nbsp; <strong>To:</strong> ${dateTo}</div>
             </div>
@@ -305,6 +321,12 @@ export function LedgerPrintExport({
           <td style="border:1px solid #ccc;padding:6px 8px;font-size:11px;text-align:right;border-bottom:3px double #000;">${fmtPKR(grandCredit)}</td>
           <td style="border:1px solid #ccc;padding:6px 8px;font-size:11px;text-align:right;border-bottom:3px double #000;">${formatBalance(summary.closingBalance)}</td>
         </tr>
+        ${summary.adjustmentCount > 0 ? `
+        <tr>
+          <td colspan="6" style="border:1px solid #ccc;padding:6px 8px;font-size:10px;color:#475569;">
+            Adjustments in this period (not part of sales or payments): Debit ${fmtPKR(summary.periodAdjustmentDebits)} · Credit ${fmtPKR(summary.periodAdjustmentCredits)}
+          </td>
+        </tr>` : ""}
       `;
 
       const html = `
@@ -395,12 +417,15 @@ export function LedgerPrintExport({
         const isInvoice = entry.type === "invoice";
         const isReturn = entry.type === "return";
         const isRefund = entry.type === "refund";
+        const adjustment = entry.type === "adjustment" ? entry : null;
         const pay = entry.type === "payment" ? entry : null;
         const isStoreCreditApplied =
           Boolean(pay?.isStoreCreditApplied) || pay?.method === "customer_credit";
 
         const date = format(new Date(entry.date), "dd-MMM-yyyy");
-        const vrNo = isInvoice
+        const vrNo = adjustment
+          ? adjustment.number
+          : isInvoice
           ? entry.invoiceNumber
           : isReturn
             ? `${entry.eventKind === "void" ? "VOID" : "RET"}-${entry.returnNumber ?? ""}`
@@ -413,7 +438,9 @@ export function LedgerPrintExport({
           : pay?.notes;
         const methodLabel = pay ? ledgerPaymentMethodLabel(pay) : "";
 
-        const desc = isInvoice
+        const desc = adjustment
+          ? `${adjustmentTitle(adjustment.direction)} - ${adjustment.reason}`
+          : isInvoice
           ? `Sales Invoice #${entry.invoiceNumber} (Paid Amount: ${fmtPKR(entry.paidAmount)}, Returned Amount: ${fmtPKR(entry.returnedAmount)}, Outstanding Amount: ${fmtPKR(entry.outstandingAmount)})`
           : isReturn
             ? `Sales Return${entry.eventKind === "void" ? " Void" : ""} #${entry.returnNumber} (Invoice ${entry.invoiceNumber}) - ${entry.reason}${entry.creditNoteNumber ? ` · CN: ${entry.creditNoteNumber}` : ""}`
@@ -427,8 +454,8 @@ export function LedgerPrintExport({
         const debit = getDebitAmount(entry) > 0 ? String(getDebitAmount(entry)) : "";
         const credit = getCreditAmount(entry) > 0 ? String(getCreditAmount(entry)) : "";
         const balance = formatBalance(entry.runningBalance);
-        const status = isInvoice || isReturn ? entry.status : isRefund ? (entry.eventKind === "refund_reversal" ? "reversed" : "active") : "";
-        const remarks = isInvoice ? (entry.remarks || "") : isRefund ? (entry.reverseReason || entry.notes || "") : (pay?.notes || "");
+        const status = isInvoice || isReturn ? entry.status : isRefund ? (entry.eventKind === "refund_reversal" ? "reversed" : "active") : adjustment ? "approved" : "";
+        const remarks = adjustment ? adjustment.reason : isInvoice ? (entry.remarks || "") : isRefund ? (entry.reverseReason || entry.notes || "") : (pay?.notes || "");
 
         const baseRow = [date, vrNo, desc, debit, credit, balance, status, remarks];
 
@@ -459,7 +486,14 @@ export function LedgerPrintExport({
         formatBalance(summary.closingBalance), "", "",
       ];
 
-      const allRows = [headers, obRow, ...rows, totalsRow];
+      const adjustmentRows =
+        summary.adjustmentCount > 0
+          ? [
+              ["", "", "Adjustment debits in period:", "", fmtPKR(summary.periodAdjustmentDebits), "", "", ""],
+              ["", "", "Adjustment credits in period:", fmtPKR(summary.periodAdjustmentCredits), "", "", "", ""],
+            ]
+          : [];
+      const allRows = [headers, obRow, ...rows, totalsRow, ...adjustmentRows];
       const csv = allRows
         .map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(","))
         .join("\n");

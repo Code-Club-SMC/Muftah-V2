@@ -28,7 +28,7 @@ const entries: LedgerEntry[] = [
   { type: "return", eventKind: "void", id: "r1:void", date: new Date("2026-04-01"), returnNumber: 7, invoiceId: "i1", invoiceNumber: "INV-1", amount: 200,
     reason: "Synthetic", condition: "good", status: "voided", notes: null, runningBalance: 900 },
 ];
-const summary: LedgerSummary = { openingBalance: 900, closingBalance: 900, periodTotalSales: 0, periodPayments: 0, periodReturns: 0, periodTotalProfit: -60, invoiceCount: 0, paymentCount: 0 };
+const summary: LedgerSummary = { openingBalance: 900, closingBalance: 900, periodTotalSales: 0, periodPayments: 0, periodReturns: 0, periodTotalProfit: -60, invoiceCount: 0, paymentCount: 0, periodAdjustmentDebits: 0, periodAdjustmentCredits: 0, adjustmentCount: 0 };
 
 beforeEach(() => { state.data = { entries, summary, customer: { id: "customer", name: "Synthetic" }, salesman: { id: "salesman", name: "Synthetic" }, page: 1, pageCount: 1, totalEntries: 2, generatedAt: new Date().toISOString() }; });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });

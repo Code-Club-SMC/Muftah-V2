@@ -59,6 +59,7 @@ import { createInitialPayments } from "./settlement-service";
 import { lockFinishedGoods } from "@/lib/production/finished-goods-lock.server";
 import { dispatchInvoiceCartons } from "@/lib/cartons/invoice-stock.server";
 import { adjustCartonStock } from "@/lib/cartons/stock-adjustment.server";
+import { nextDistributorAccountNumber } from "./distributor-account-number.server";
 
 export type PostedInvoice = typeof invoices.$inferSelect;
 
@@ -557,16 +558,19 @@ export async function postInvoice(
     throw new Error("Offline invoice requires an existing distributor");
   }
   if (!customerId && data.customerName) {
+    const newCustomerType = data.customerType || "retailer";
     const [newCustomer] = await tx
       .insert(customers)
       .values({
+        accountNumber:
+          newCustomerType === "distributor" ? await nextDistributorAccountNumber(tx) : null,
         name: data.customerName,
         mobileNumber: data.customerMobile,
         cnic: data.customerCnic,
         city: data.customerCity,
         state: data.customerState,
         bankAccount: data.customerBankAccount,
-        customerType: data.customerType || "retailer",
+        customerType: newCustomerType,
         salesmanId: data.salesmanId || null,
       })
       .returning();

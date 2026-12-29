@@ -4,6 +4,8 @@
  * - A confirmed payment reduces the amount owed.
  * - A received return reduces the amount owed at completion; its void adds it back at void time.
  * - Pending, returned, cancelled, and reversed payments are not ledger money.
+ * - An approved ledger adjustment moves the amount owed on its date: a debit up, a credit down.
+ *   The store-credit payments a credit adjustment makes on invoices do not move it again.
  */
 
 export interface LedgerInvoiceItem {
@@ -103,11 +105,26 @@ export interface LedgerRefundEntry {
   customerName?: string | null;
 }
 
+export interface LedgerAdjustmentEntry {
+  type: "adjustment";
+  id: string;
+  date: Date;
+  /** ADJ-0001 */
+  number: string;
+  /** debit: the distributor owes more. credit: they owe less. */
+  direction: "debit" | "credit";
+  amount: number;
+  reason: string;
+  runningBalance: number;
+  customerName?: string | null;
+}
+
 export type LedgerEntry =
   | LedgerInvoiceEntry
   | LedgerPaymentEntry
   | LedgerReturnEntry
-  | LedgerRefundEntry;
+  | LedgerRefundEntry
+  | LedgerAdjustmentEntry;
 
 export type LedgerExportType = "view" | "print" | "csv" | "pdf";
 export type LedgerTypeFilter =
@@ -115,7 +132,8 @@ export type LedgerTypeFilter =
   | "invoice"
   | "payment"
   | "return"
-  | "refund";
+  | "refund"
+  | "adjustment";
 
 export interface LedgerSummary {
   openingBalance: number;
@@ -126,6 +144,11 @@ export interface LedgerSummary {
   periodTotalProfit: number;
   invoiceCount: number;
   paymentCount: number;
+  /** Approved debit adjustments in the period. Not part of sales. */
+  periodAdjustmentDebits: number;
+  /** Approved credit adjustments in the period. Not part of payments. */
+  periodAdjustmentCredits: number;
+  adjustmentCount: number;
 }
 
 export interface LedgerCustomerInfo {
@@ -136,6 +159,8 @@ export interface LedgerCustomerInfo {
   outstandingAmount?: string | number | null;
   creditBalance?: string | number | null;
   customerType?: string | null;
+  /** Distributors only; null until one is given. */
+  accountNumber?: number | null;
 }
 
 export function computeChronologicalLedgerStep(
@@ -144,9 +169,15 @@ export function computeChronologicalLedgerStep(
     | { type: "invoice"; totalPrice: number }
     | { type: "payment"; method: string; amount: number }
     | { type: "return"; eventKind: "return" | "void"; amount: number }
-    | { type: "refund"; eventKind: "refund" | "refund_reversal"; amount: number },
+    | { type: "refund"; eventKind: "refund" | "refund_reversal"; amount: number }
+    | { type: "adjustment"; direction: "debit" | "credit"; amount: number },
 ): number {
   const round = (v: number) => Math.round(v * 100) / 100;
+  if (event.type === "adjustment") {
+    return event.direction === "debit"
+      ? round(currentBalance + event.amount)
+      : round(currentBalance - event.amount);
+  }
   if (event.type === "invoice") return round(currentBalance + event.totalPrice);
   if (event.type === "return") {
     return event.eventKind === "return"

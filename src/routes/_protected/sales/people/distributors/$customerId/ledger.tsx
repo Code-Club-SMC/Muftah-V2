@@ -276,6 +276,7 @@ function DistributorLedgerPage() {
               name: customer.name,
               city: customer.city,
               mobileNumber: customer.mobileNumber,
+              accountNumber: customer.accountNumber ?? null,
             }}
             watermark={data.generatedBy}
             loadEntriesForExport={loadEntriesForExport}
