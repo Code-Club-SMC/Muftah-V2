@@ -113,6 +113,9 @@ function DistributorProfilePage() {
             )}
           </div>
           <p className="text-sm text-muted-foreground mt-1">
+            {customer.accountNumber != null && (
+              <span className="font-medium text-foreground">Account No {customer.accountNumber} | </span>
+            )}
             {customer.city || "—"}{" "}
             {customer.mobileNumber && `| ${customer.mobileNumber}`}
           </p>

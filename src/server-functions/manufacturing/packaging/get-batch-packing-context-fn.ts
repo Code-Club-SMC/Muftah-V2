@@ -60,7 +60,7 @@ export const getBatchPackingContextFn = createServerFn()
     // Film rolls on the machine for this floor: the next packing of each film continues its roll.
     const opener = alias(batchPackingReceipts, "opener");
     const openerRun = alias(mixingRuns, "opener_run");
-    const openRolls = await tx.select({ id: filmRolls.id, materialId: filmRolls.materialId, weightKg: filmRolls.weightKg, remainingKg: filmRolls.remainingKg, batchId: openerRun.batchId, openedAt: filmRolls.openedAt })
+    const openRolls = await tx.select({ id: filmRolls.id, materialId: filmRolls.materialId, weightKg: filmRolls.weightKg, remainingKg: filmRolls.remainingKg, totalCost: filmRolls.totalCost, costCharged: filmRolls.costCharged, batchId: openerRun.batchId, openedAt: filmRolls.openedAt })
       .from(filmRolls)
       .innerJoin(opener, eq(opener.id, filmRolls.openedReceiptId))
       .innerJoin(openerRun, eq(openerRun.id, opener.mixingRunId))
@@ -77,7 +77,8 @@ export const getBatchPackingContextFn = createServerFn()
         hasShortfallReason: !!run.shortfallReasonCode,
       },
       producedChanges: changes,
-      openRolls,
+      // Cost left on a roll only for people who see production costs.
+      openRolls: openRolls.map(roll => (seesCosts ? roll : { ...roll, totalCost: null, costCharged: null })),
       formats: formats.map(format => ({ id: format.id, name: format.name, fillAmount: format.fillAmount ?? "0", fillUnit: format.fillUnit ?? "", containersPerCarton: format.containersPerCarton ?? 0, usesCartons: !!format.cartonPackagingId && (format.containersPerCarton ?? 0) > 0 })),
       receipts: receipts.map(receipt => {
         const receiptAllocations = allocations.filter(allocation => allocation.packingReceiptId === receipt.id);

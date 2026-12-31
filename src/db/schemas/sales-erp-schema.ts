@@ -13,6 +13,7 @@ import {
   unique,
   uniqueIndex,
   jsonb,
+  date,
 } from "drizzle-orm/pg-core";
 
 import { customers, invoices, invoiceItems } from "./sales-schema";
@@ -957,13 +958,16 @@ export const customerCreditLots = pgTable(
     customerId: text("customer_id")
       .notNull()
       .references(() => customers.id, { onDelete: "restrict" }),
-    sourceType: text("source_type", { enum: ["sales_return", "payment_overage"] }).notNull(),
+    sourceType: text("source_type", {
+      enum: ["sales_return", "payment_overage", "ledger_adjustment"],
+    }).notNull(),
     sourceReturnId: text("source_return_id").references(() => salesReturns.id, {
       onDelete: "restrict",
     }),
-    sourceInvoiceId: text("source_invoice_id")
-      .notNull()
-      .references(() => invoices.id, { onDelete: "restrict" }),
+    // Empty only for credit from a ledger adjustment, which has no invoice behind it.
+    sourceInvoiceId: text("source_invoice_id").references(() => invoices.id, {
+      onDelete: "restrict",
+    }),
     sourcePaymentId: text("source_payment_id").references(() => payments.id, {
       onDelete: "restrict",
     }),
@@ -994,7 +998,11 @@ export const customerCreditLots = pgTable(
     ),
     sourceTypeCheck: check(
       "customer_credit_lots_source_type_check",
-      sql`${table.sourceType} in ('sales_return', 'payment_overage')`,
+      sql`${table.sourceType} in ('sales_return', 'payment_overage', 'ledger_adjustment')`,
+    ),
+    sourceInvoiceCheck: check(
+      "customer_credit_lots_source_invoice_check",
+      sql`${table.sourceType} = 'ledger_adjustment' or ${table.sourceInvoiceId} is not null`,
     ),
   }),
 );
@@ -1163,6 +1171,183 @@ export const customerCreditMovements = pgTable(
       "customer_credit_movements_type_check",
       sql`${table.type} in ('issued', 'applied', 'application_reversed', 'refunded', 'refund_reversed', 'void_reclaimed', 'void_unapplied')`,
     ),
+  }),
+);
+
+// Amounts a manager adds to a distributor's ledger by hand (an old balance, a settled
+// dispute, a write-off). Only approved ones change balances. Numbers come from the
+// "ledger_adjustment" row of credit_note_counters and are never reused.
+export const distributorLedgerAdjustments = pgTable(
+  "distributor_ledger_adjustments",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    number: text("number").notNull(),
+    customerId: text("customer_id")
+      .notNull()
+      .references(() => customers.id, { onDelete: "restrict" }),
+    direction: text("direction", { enum: ["debit", "credit"] }).notNull(),
+    amount: decimal("amount", { precision: 12, scale: 2 }).notNull(),
+    adjustmentDate: date("adjustment_date", { mode: "string" }).notNull(),
+    reason: text("reason").notNull(),
+    status: text("status", { enum: ["waiting", "approved", "rejected", "deleted"] })
+      .notNull()
+      .default("waiting"),
+    // Debits only: the part no credit adjustment has cleared yet. Zero unless approved.
+    openAmount: decimal("open_amount", { precision: 12, scale: 2 }).notNull().default("0"),
+    // Credits only: the store credit it gave for invoices and anything left over.
+    creditLotId: text("credit_lot_id").references(() => customerCreditLots.id, {
+      onDelete: "restrict",
+    }),
+    recordedById: text("recorded_by_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    recordedAt: timestamp("recorded_at", { withTimezone: true }).defaultNow().notNull(),
+    lastEditedById: text("last_edited_by_id").references(() => user.id, { onDelete: "restrict" }),
+    lastEditedAt: timestamp("last_edited_at", { withTimezone: true }),
+    reviewedById: text("reviewed_by_id").references(() => user.id, { onDelete: "restrict" }),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    rejectionReason: text("rejection_reason"),
+    deletedById: text("deleted_by_id").references(() => user.id, { onDelete: "restrict" }),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    deleteReason: text("delete_reason"),
+    ...timestamps,
+  },
+  (table) => ({
+    numberUnique: uniqueIndex("distributor_ledger_adjustments_number_unique").on(table.number),
+    customerDateIdx: index("idx_distributor_ledger_adjustments_customer_date").on(
+      table.customerId,
+      table.adjustmentDate,
+    ),
+    statusIdx: index("idx_distributor_ledger_adjustments_status").on(table.status),
+    directionCheck: check(
+      "distributor_ledger_adjustments_direction_check",
+      sql`${table.direction} in ('debit', 'credit')`,
+    ),
+    statusCheck: check(
+      "distributor_ledger_adjustments_status_check",
+      sql`${table.status} in ('waiting', 'approved', 'rejected', 'deleted')`,
+    ),
+    amountCheck: check(
+      "distributor_ledger_adjustments_amount_check",
+      sql`${table.amount} > 0 and ${table.openAmount} >= 0 and ${table.openAmount} <= ${table.amount}`,
+    ),
+    openAmountCheck: check(
+      "distributor_ledger_adjustments_open_amount_check",
+      sql`(${table.direction} = 'debit' and ${table.status} = 'approved') or ${table.openAmount} = 0`,
+    ),
+    reasonCheck: check(
+      "distributor_ledger_adjustments_reason_check",
+      sql`length(btrim(${table.reason})) between 1 and 500`,
+    ),
+    reviewCheck: check(
+      "distributor_ledger_adjustments_review_check",
+      sql`(
+        (${table.status} = 'waiting' and ${table.reviewedById} is null and ${table.rejectionReason} is null) or
+        (${table.status} = 'approved' and ${table.reviewedById} is not null and ${table.reviewedAt} is not null) or
+        (${table.status} = 'rejected' and ${table.reviewedById} is not null and nullif(btrim(${table.rejectionReason}), '') is not null) or
+        (${table.status} = 'deleted' and ${table.deletedById} is not null and ${table.deletedAt} is not null and nullif(btrim(${table.deleteReason}), '') is not null)
+      )`,
+    ),
+  }),
+);
+
+// Which open debit adjustment an approved credit adjustment cleared, and by how much.
+export const distributorLedgerAdjustmentAllocations = pgTable(
+  "distributor_ledger_adjustment_allocations",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    creditAdjustmentId: text("credit_adjustment_id")
+      .notNull()
+      .references(() => distributorLedgerAdjustments.id, { onDelete: "restrict" }),
+    debitAdjustmentId: text("debit_adjustment_id")
+      .notNull()
+      .references(() => distributorLedgerAdjustments.id, { onDelete: "restrict" }),
+    amount: decimal("amount", { precision: 12, scale: 2 }).notNull(),
+    status: text("status", { enum: ["active", "reversed"] }).notNull().default("active"),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    reversedAt: timestamp("reversed_at", { withTimezone: true }),
+  },
+  (table) => ({
+    creditIdx: index("idx_ledger_adjustment_alloc_credit").on(table.creditAdjustmentId),
+    debitIdx: index("idx_ledger_adjustment_alloc_debit").on(table.debitAdjustmentId),
+    amountCheck: check("ledger_adjustment_alloc_amount_check", sql`${table.amount} > 0`),
+    statusCheck: check(
+      "ledger_adjustment_alloc_status_check",
+      sql`${table.status} in ('active', 'reversed')`,
+    ),
+  }),
+);
+
+// One row per change to an adjustment, with the values before and after it.
+export const distributorLedgerAdjustmentVersions = pgTable(
+  "distributor_ledger_adjustment_versions",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => createId()),
+    adjustmentId: text("adjustment_id")
+      .notNull()
+      .references(() => distributorLedgerAdjustments.id, { onDelete: "restrict" }),
+    action: text("action", {
+      enum: ["recorded", "edited", "approved", "rejected", "deleted"],
+    }).notNull(),
+    oldValues: jsonb("old_values"),
+    newValues: jsonb("new_values").notNull(),
+    changedById: text("changed_by_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    changedAt: timestamp("changed_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => ({
+    adjustmentIdx: index("idx_ledger_adjustment_versions_adjustment").on(
+      table.adjustmentId,
+      table.changedAt,
+    ),
+    actionCheck: check(
+      "ledger_adjustment_versions_action_check",
+      sql`${table.action} in ('recorded', 'edited', 'approved', 'rejected', 'deleted')`,
+    ),
+  }),
+);
+
+export const distributorLedgerAdjustmentsRelations = relations(
+  distributorLedgerAdjustments,
+  ({ one, many }) => ({
+    customer: one(customers, {
+      fields: [distributorLedgerAdjustments.customerId],
+      references: [customers.id],
+    }),
+    creditLot: one(customerCreditLots, {
+      fields: [distributorLedgerAdjustments.creditLotId],
+      references: [customerCreditLots.id],
+    }),
+    recordedBy: one(user, {
+      fields: [distributorLedgerAdjustments.recordedById],
+      references: [user.id],
+    }),
+    reviewedBy: one(user, {
+      fields: [distributorLedgerAdjustments.reviewedById],
+      references: [user.id],
+    }),
+    versions: many(distributorLedgerAdjustmentVersions),
+  }),
+);
+
+export const distributorLedgerAdjustmentVersionsRelations = relations(
+  distributorLedgerAdjustmentVersions,
+  ({ one }) => ({
+    adjustment: one(distributorLedgerAdjustments, {
+      fields: [distributorLedgerAdjustmentVersions.adjustmentId],
+      references: [distributorLedgerAdjustments.id],
+    }),
+    changedBy: one(user, {
+      fields: [distributorLedgerAdjustmentVersions.changedById],
+      references: [user.id],
+    }),
   }),
 );
 

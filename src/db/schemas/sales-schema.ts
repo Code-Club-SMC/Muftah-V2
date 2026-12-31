@@ -131,9 +131,13 @@ export const customers = pgTable(
     defaultMargin: decimal("default_margin", { precision: 5, scale: 2 }).default("0"), // distributor default margin %
     creditLimit: decimal("credit_limit", { precision: 12, scale: 2 }).default("0"),
     creditHold: boolean("credit_hold").default(false),
+    // Distributors only: 1, 2, 3 in the order they were added, from the "distributor_account"
+    // row of credit_note_counters. Never reused, so a printed ledger keeps pointing here.
+    accountNumber: integer("account_number"),
     ...timestamps,
   },
   (table) => ({
+    accountNumberUnique: uniqueIndex("customers_account_number_unique").on(table.accountNumber),
     creditBalanceNonNegativeCheck: check(
       "customers_credit_balance_nonnegative_check",
       sql`${table.creditBalance} >= 0`,

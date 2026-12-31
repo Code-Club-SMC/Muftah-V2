@@ -41,7 +41,7 @@ vi.mock("@tanstack/react-start", () => ({ createServerFn: () => {
       handler({ ...input, data: typeof validator === "function" ? validator(input.data) : validator.parse(input.data) }),
   };
   return builder;
-} }));
+}, createServerOnlyFn: <T,>(fn: T) => fn }));
 vi.mock("@/lib/middlewares", () => ({ requireSalesViewMiddleware: {}, requireSalesManageMiddleware: {}, requireInventoryManageMiddleware: {}, requireInventoryViewMiddleware: {}, requireSalesReturnsCreateMiddleware: {}, requireSalesReturnsApproveMiddleware: {}, requireReturnsReceiveMiddleware: {}, requireReturnsDisposeMiddleware: {}, requireReportsViewMiddleware: {} }));
 vi.mock("@/lib/activity-logger.server", () => ({ logActivityQuiet: vi.fn() }));
 vi.mock("@tanstack/react-start/server", () => ({ getRequestHeaders: () => ({}) }));

@@ -15,6 +15,9 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 vi.mock("@/server-functions/sales/ledger-fn", () => ({ generateDistributorLedgerFn: vi.fn(), generateShopkeeperLedgerFn: vi.fn(), generateSalesmanLedgerFn: vi.fn() }));
 vi.mock("@/components/custom/date-range-picker", () => ({ DatePickerWithRange: () => null }));
+vi.mock("@/components/sales/ledger-adjustments-panel", () => ({ LedgerAdjustmentsPanel: () => null }));
+vi.mock("@/components/sales/ledger-adjustment-form-dialog", () => ({ LedgerAdjustmentFormDialog: () => null }));
+vi.mock("@/hooks/use-viewer-access", () => ({ useViewerAccess: () => ({ data: undefined }) }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/components/ui/dropdown-menu", () => {
   const wrap = ({ children }: { children: ReactNode }) => <div>{children}</div>;
@@ -28,7 +31,7 @@ const entries: LedgerEntry[] = [
   { type: "return", eventKind: "void", id: "r1:void", date: new Date("2026-04-01"), returnNumber: 7, invoiceId: "i1", invoiceNumber: "INV-1", amount: 200,
     reason: "Synthetic", condition: "good", status: "voided", notes: null, runningBalance: 900 },
 ];
-const summary: LedgerSummary = { openingBalance: 900, closingBalance: 900, periodTotalSales: 0, periodPayments: 0, periodReturns: 0, periodTotalProfit: -60, invoiceCount: 0, paymentCount: 0 };
+const summary: LedgerSummary = { openingBalance: 900, closingBalance: 900, periodTotalSales: 0, periodPayments: 0, periodReturns: 0, periodTotalProfit: -60, invoiceCount: 0, paymentCount: 0, periodAdjustmentDebits: 0, periodAdjustmentCredits: 0, adjustmentCount: 0 };
 
 beforeEach(() => { state.data = { entries, summary, customer: { id: "customer", name: "Synthetic" }, salesman: { id: "salesman", name: "Synthetic" }, page: 1, pageCount: 1, totalEntries: 2, generatedAt: new Date().toISOString() }; });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -264,5 +267,30 @@ describe("store credit and refund rows in ledgers & exports", () => {
     const reversalCsvRow = rows.find((r) => r[2]?.includes("Customer Refund Reversal"));
     expect(reversalCsvRow).toBeDefined();
     expect(reversalCsvRow!.slice(3, 5)).toEqual(["600", ""]);
+  });
+});
+
+describe("adjustment lines on the distributor ledger screen", () => {
+  it("shows number, side and reason, with the amount in the column that matches its effect", () => {
+    state.data = {
+      ...state.data,
+      entries: [
+        { type: "adjustment", id: "a1", date: new Date("2026-03-05"), number: "ADJ-0001", direction: "debit", amount: 5000, reason: "Old balance", runningBalance: 5900 },
+        { type: "adjustment", id: "a2", date: new Date("2026-03-06"), number: "ADJ-0002", direction: "credit", amount: 2000, reason: "Settled", runningBalance: 3900 },
+      ],
+    };
+    const Page = distributor.options.component as React.ComponentType;
+    render(<Page />);
+    const debit = screen.getByText("ADJ-0001").closest("tr")!;
+    const credit = screen.getByText("ADJ-0002").closest("tr")!;
+    expect(debit.textContent).toContain("Debit, owes more");
+    expect(debit.textContent).toContain("Reason: Old balance");
+    const debitCells = within(debit).getAllByRole("cell");
+    const creditCells = within(credit).getAllByRole("cell");
+    // Columns: expand, date, description, Debit (lowers), Credit (raises), balance
+    expect(debitCells[3].textContent).toBe("—");
+    expect(debitCells[4].textContent).toContain("5,000");
+    expect(creditCells[3].textContent).toContain("2,000");
+    expect(creditCells[4].textContent).toBe("—");
   });
 });

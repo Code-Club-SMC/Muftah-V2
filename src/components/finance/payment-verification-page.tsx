@@ -71,6 +71,7 @@ import { usePaymentCommission } from "@/hooks/sales/use-recovery-commission";
 import { formatPKR, formatPKRPrecise } from "@/lib/currency-format";
 import { useViewerAccess } from "@/hooks/use-viewer-access";
 import { IncomingReceiptsCard } from "./incoming-receipts-card";
+import { LedgerAdjustmentApprovalsCard } from "./ledger-adjustment-approvals-card";
 
 type SettlementAction =
 	| "approve"
@@ -631,6 +632,8 @@ export function PaymentVerificationPage() {
 					</CardFooter>
 				)}
 			</Card>
+
+			<LedgerAdjustmentApprovalsCard />
 
 			<IncomingReceiptsCard />
 

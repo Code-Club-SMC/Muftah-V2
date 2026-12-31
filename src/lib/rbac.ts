@@ -81,6 +81,7 @@ export const PERMISSION_KEYS = [
       "sales.orders.manage",
       "sales.recovery.view",
   "sales.recovery.manage",
+  "sales.ledger-adjustments.manage",
   "sales.offline.view",
   "sales.offline.workbooks.manage",
   "sales.offline.upload",
@@ -547,6 +548,14 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
     kind: "action",
   },
   {
+    key: "sales.ledger-adjustments.manage",
+    moduleKey: "sales",
+    label: "Record ledger adjustments",
+    description:
+      "Add, edit and delete manual debit or credit entries on a distributor's ledger, and print their vouchers. Approval is separate.",
+    kind: "action",
+  },
+  {
     key: "finance.view",
     moduleKey: "finance",
     label: "View finance",
@@ -852,6 +861,7 @@ export const SYSTEM_ROLE_SEEDS: AppRoleSeed[] = [
       "sales.orders.manage",
       "sales.recovery.view",
       "sales.recovery.manage",
+      "sales.ledger-adjustments.manage",
       "sales.offline.view",
       "sales.offline.workbooks.manage",
       "sales.offline.upload",
@@ -905,6 +915,7 @@ export const SYSTEM_ROLE_SEEDS: AppRoleSeed[] = [
       "sales.orders.manage",
       "sales.recovery.view",
       "sales.recovery.manage",
+      "sales.ledger-adjustments.manage",
       "sales.offline.view",
       "sales.offline.review",
       "sales.offline.post",

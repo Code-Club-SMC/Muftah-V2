@@ -1,4 +1,4 @@
-import { createServerFn } from "@tanstack/react-start";
+import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import {
   and,
@@ -11,11 +11,12 @@ import {
   ne,
   or,
 } from "drizzle-orm";
-import { endOfDay, isValid, parseISO } from "date-fns";
+import { endOfDay, format, isValid, parseISO } from "date-fns";
 import { z } from "zod";
 import { db } from "@/db";
 import {
   customerRefunds,
+  distributorLedgerAdjustments,
   ledgerExportAuditLog,
   payments,
   salesmen,
@@ -46,7 +47,7 @@ const ledgerQuerySchema = z.object({
   search: z.string().optional(),
   sortBy: z.literal("date").optional(),
   sortOrder: z.enum(["asc", "desc"]).optional(),
-  typeFilter: z.enum(["all", "invoice", "payment", "return", "refund"]).optional(),
+  typeFilter: z.enum(["all", "invoice", "payment", "return", "refund", "adjustment"]).optional(),
   includeFullEntries: z.boolean().optional(),
   exportType: z.enum(["view", "print", "csv", "pdf"]).optional(),
 });
@@ -85,12 +86,16 @@ function customerCondition(
     | typeof payments.customerId
     | typeof salesReturns.customerId
     | typeof customerRefunds.customerId
-    | typeof slipRecords.customerId,
+    | typeof slipRecords.customerId
+    | typeof distributorLedgerAdjustments.customerId,
 ) {
   return customerIds.length === 1
     ? eq(column, customerIds[0])
     : inArray(column, customerIds);
 }
+
+// Same-day order: invoices, returns, payments, refunds, then adjustments.
+const LEDGER_KIND_RANK = { invoice: 0, return: 1, payment: 2, refund: 3, adjustment: 4 } as const;
 
 function startOfDayTime(d: Date): number {
   const date = new Date(d);
@@ -124,6 +129,13 @@ function filterAndSortEntries(entries: LedgerEntry[], query: LedgerQuery) {
           (entry.creditNoteNumber ? entry.creditNoteNumber.toLowerCase().includes(term) : false)
         );
       }
+      if (entry.type === "adjustment") {
+        return (
+          entry.number.toLowerCase().includes(term) ||
+          entry.reason.toLowerCase().includes(term) ||
+          entry.direction.includes(term)
+        );
+      }
       if (entry.type === "refund") {
         return (
           (entry.creditNoteNumber ? entry.creditNoteNumber.toLowerCase().includes(term) : false) ||
@@ -146,7 +158,7 @@ function filterAndSortEntries(entries: LedgerEntry[], query: LedgerQuery) {
 
   // Ledger must stay chronological by calendar date, with Invoices preceding Payments on the same day.
   const order = query.sortOrder === "desc" ? -1 : 1;
-  const kindRank = { invoice: 0, return: 1, payment: 2, refund: 3 } as const;
+  const kindRank = LEDGER_KIND_RANK;
   result.sort((a, b) => {
     const dayDiff = startOfDayTime(a.date) - startOfDayTime(b.date);
     if (dayDiff !== 0) return dayDiff * order;
@@ -206,6 +218,9 @@ async function buildLedger(customerIds: string[], query: LedgerQuery) {
       periodTotalProfit: 0,
       invoiceCount: 0,
       paymentCount: 0,
+      periodAdjustmentDebits: 0,
+      periodAdjustmentCredits: 0,
+      adjustmentCount: 0,
     };
     return { entries: [] as LedgerEntry[], summary };
   }
@@ -290,6 +305,31 @@ async function buildLedger(customerIds: string[], query: LedgerQuery) {
       (!throughDate || event.date <= throughDate),
   );
 
+  // Adjustments carry a calendar day, compared as YYYY-MM-DD so the server time zone cannot shift them.
+  const fromDay = fromDate ? format(fromDate, "yyyy-MM-dd") : null;
+  const toDay = toDate ? format(toDate, "yyyy-MM-dd") : null;
+  const adjustmentRows = await db.query.distributorLedgerAdjustments.findMany({
+    where: and(
+      customerCondition(customerIds, distributorLedgerAdjustments.customerId),
+      eq(distributorLedgerAdjustments.status, "approved"),
+      toDay ? lte(distributorLedgerAdjustments.adjustmentDate, toDay) : undefined,
+    ),
+    columns: {
+      id: true,
+      number: true,
+      customerId: true,
+      direction: true,
+      amount: true,
+      adjustmentDate: true,
+      reason: true,
+    },
+  });
+  const signedAdjustment = (row: (typeof adjustmentRows)[number]) =>
+    row.direction === "debit" ? safeNumber(row.amount) : -safeNumber(row.amount);
+  const periodAdjustmentRows = adjustmentRows.filter(
+    (row) => !fromDay || row.adjustmentDate >= fromDay,
+  );
+
   let openingBalance = 0;
   if (fromDate) {
     const [preInvoices, prePayments] = await Promise.all([
@@ -324,7 +364,10 @@ async function buildLedger(customerIds: string[], query: LedgerQuery) {
             (sum, event) =>
               sum + (event.kind === "refund" ? event.amount : -event.amount),
             0,
-          ),
+          ) +
+        adjustmentRows
+          .filter((row) => fromDay && row.adjustmentDate < fromDay)
+          .reduce((sum, row) => sum + signedAdjustment(row), 0),
     );
   }
 
@@ -396,7 +439,7 @@ async function buildLedger(customerIds: string[], query: LedgerQuery) {
   const timeline: Array<{
     date: Date;
     id: string;
-    kind: "invoice" | "return" | "payment" | "refund";
+    kind: "invoice" | "return" | "payment" | "refund" | "adjustment";
     index: number;
   }> = [];
 
@@ -427,7 +470,15 @@ async function buildLedger(customerIds: string[], query: LedgerQuery) {
       index,
     }),
   );
-  const kindRank = { invoice: 0, return: 1, payment: 2, refund: 3 } as const;
+  const kindRank = LEDGER_KIND_RANK;
+  periodAdjustmentRows.forEach((row, index) =>
+    timeline.push({
+      date: parseISO(row.adjustmentDate),
+      id: row.id,
+      kind: "adjustment",
+      index,
+    }),
+  );
   timeline.sort((left, right) => {
     const dayDiff = startOfDayTime(left.date) - startOfDayTime(right.date);
     if (dayDiff !== 0) return dayDiff;
@@ -549,6 +600,23 @@ async function buildLedger(customerIds: string[], query: LedgerQuery) {
       });
       continue;
     }
+
+    if (event.kind === "adjustment") {
+      const adjustment = periodAdjustmentRows[event.index];
+      runningBalance = roundMoney(runningBalance + signedAdjustment(adjustment));
+      entries.push({
+        type: "adjustment",
+        id: adjustment.id,
+        date: event.date,
+        number: adjustment.number,
+        direction: adjustment.direction,
+        amount: safeNumber(adjustment.amount),
+        reason: adjustment.reason,
+        runningBalance,
+        customerName: customerNames.get(adjustment.customerId) ?? null,
+      });
+      continue;
+    }
   }
 
   const periodTotalSales = roundMoney(
@@ -587,9 +655,41 @@ async function buildLedger(customerIds: string[], query: LedgerQuery) {
       periodTotalProfit: roundMoney(invoiceProfit - returnedProfit),
       invoiceCount: invoiceRows.length,
       paymentCount: nonCreditPaymentRows.length,
+      periodAdjustmentDebits: roundMoney(
+        periodAdjustmentRows
+          .filter((row) => row.direction === "debit")
+          .reduce((sum, row) => sum + safeNumber(row.amount), 0),
+      ),
+      periodAdjustmentCredits: roundMoney(
+        periodAdjustmentRows
+          .filter((row) => row.direction === "credit")
+          .reduce((sum, row) => sum + safeNumber(row.amount), 0),
+      ),
+      adjustmentCount: periodAdjustmentRows.length,
     } satisfies LedgerSummary,
   };
 }
+
+/**
+ * The distributor's ledger balance just before and just after an approved adjustment,
+ * for its printed voucher. Null when it is not a ledger line (not approved).
+ */
+async function getAdjustmentLedgerBalancesImpl(
+  customerId: string,
+  adjustmentId: string,
+  adjustmentDay: string,
+): Promise<{ before: number; after: number } | null> {
+  const ledger = await buildLedger([customerId], ledgerQuerySchema.parse({ dateTo: adjustmentDay }));
+  const entry = ledger.entries.find(
+    (item) => item.type === "adjustment" && item.id === adjustmentId,
+  );
+  if (!entry || entry.type !== "adjustment") return null;
+  const signed = entry.direction === "debit" ? entry.amount : -entry.amount;
+  return { before: roundMoney(entry.runningBalance - signed), after: entry.runningBalance };
+}
+
+// Server-only so the ledger pages, which import this file, keep the database code out of the browser.
+export const getAdjustmentLedgerBalances = createServerOnlyFn(getAdjustmentLedgerBalancesImpl);
 
 function paginateLedger(entries: LedgerEntry[], query: LedgerQuery) {
   const filteredEntries = filterAndSortEntries(entries, query);
@@ -619,6 +719,7 @@ async function getCustomer(customerId: string) {
       creditBalance: true,
       customerType: true,
       salesmanId: true,
+      accountNumber: true,
     },
   });
   if (!customer) throw new Error("Customer not found");
@@ -661,6 +762,7 @@ async function generateCustomerLedger(
       outstandingAmount: customer.outstandingAmount,
       creditBalance: customer.creditBalance,
       customerType: customer.customerType,
+      accountNumber: customer.accountNumber,
     },
     entries: page.entries,
     summary: ledger.summary,

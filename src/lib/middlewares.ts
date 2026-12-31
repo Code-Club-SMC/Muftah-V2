@@ -256,6 +256,9 @@ export const requireSalesRecoveryViewMiddleware = createPermissionMiddleware(
 export const requireSalesRecoveryManageMiddleware = createPermissionMiddleware(
   "sales.recovery.manage",
 );
+export const requireLedgerAdjustmentsManageMiddleware = createPermissionMiddleware(
+  "sales.ledger-adjustments.manage",
+);
 export const requireOfflineSalesViewMiddleware = createPermissionMiddleware(
   "sales.offline.view",
 );
