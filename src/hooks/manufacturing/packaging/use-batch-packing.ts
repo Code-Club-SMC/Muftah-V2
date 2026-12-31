@@ -51,13 +51,14 @@ export function useOpenFilmRolls() {
 export function useReturnFilmRoll() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (rollId: string) => returnFilmRollFn({ data: { rollId } }),
+    mutationFn: (input: { rollId: string; mixingRunId: string }) => returnFilmRollFn({ data: input }),
     retry: false,
     onSuccess: () =>
       Promise.all([
         invalidateStockQueries(client),
         client.invalidateQueries({ queryKey: ["film-rolls"] }),
         client.invalidateQueries({ queryKey: ["batch-packing"] }),
+        client.invalidateQueries({ queryKey: ["consumption-history"] }),
       ]),
   });
 }

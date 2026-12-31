@@ -46,6 +46,7 @@ import { BatchProducedEditor } from "./batch-produced-editor";
 import { PackingFormatRow } from "./packing-format-row";
 import { formatPKRPrecise } from "@/lib/currency-format";
 import { LeftoverMoves } from "./leftover-moves";
+import { MachineFilmRolls } from "./machine-film-rolls";
 import {
   emptyPackingLine,
   newPackingDraft,
@@ -513,6 +514,7 @@ export function BatchPackingEditor({
         </div>
       </dl>
       <LeftoverMoves batch={batch} leftover={data.leftover} locked={locked} />
+      <MachineFilmRolls mixingRunId={batch.id} rolls={data.openRolls} materials={data.materials} canReturn={batch.canRecord} locked={locked} />
 
       {saved && (
         <Alert>

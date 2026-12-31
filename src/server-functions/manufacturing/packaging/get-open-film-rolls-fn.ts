@@ -13,7 +13,7 @@ export const getOpenFilmRollsFn = createServerFn()
     const permissions = context.authContext.permissions;
     if (!(hasPermission(permissions, "manufacturing.run.manage") || hasPermission(permissions, "manufacturing.run.read") || hasPermission(permissions, "manufacturing.view")))
       throw new Error("You do not have permission to view film rolls");
-    return db.select({ id: filmRolls.id, film: packagingMaterials.name, floor: warehouses.name, weightKg: filmRolls.weightKg, remainingKg: filmRolls.remainingKg, totalCost: filmRolls.totalCost, costCharged: filmRolls.costCharged, batchId: mixingRuns.batchId, openedAt: filmRolls.openedAt })
+    return db.select({ id: filmRolls.id, film: packagingMaterials.name, floor: warehouses.name, weightKg: filmRolls.weightKg, remainingKg: filmRolls.remainingKg, batchId: mixingRuns.batchId, openedAt: filmRolls.openedAt })
       .from(filmRolls)
       .innerJoin(packagingMaterials, eq(packagingMaterials.id, filmRolls.materialId))
       .innerJoin(warehouses, eq(warehouses.id, filmRolls.warehouseId))

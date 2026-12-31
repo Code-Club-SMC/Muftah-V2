@@ -1,14 +1,15 @@
 import Big from "big.js";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { filmRolls } from "@/db/schemas/production-schema";
+import { filmRolls, mixingRuns } from "@/db/schemas/production-schema";
 import { inventoryAuditLog, packagingMaterials, warehouses } from "@/db/schemas/inventory-schema";
 import type { LogActivityParams } from "@/lib/activity-logger.server";
 import { lotPrice } from "@/lib/inventory/material-lots";
 import { findOrCreateLot, lockMaterialStock, moveLotStock, type Tx } from "@/lib/inventory/material-lots.server";
-import { hasPermission } from "@/lib/rbac";
+import { authorizePacking } from "./batch-packing-core.server";
 
-export const returnFilmRollSchema = z.object({ rollId: z.string().min(1) });
+// Returned from a batch's packing screen: whoever may record that batch's packing may return a roll on its floor.
+export const returnFilmRollSchema = z.object({ rollId: z.string().min(1), mixingRunId: z.string().min(1) });
 
 type Actor = { id: string; name: string; permissions: readonly string[] | Set<string> };
 
@@ -16,10 +17,14 @@ type Actor = { id: string; name: string; permissions: readonly string[] | Set<st
 // They go back at the roll's cost not yet charged to any packing, so no cost is lost or charged twice.
 // Packings that used the roll keep what they were charged.
 export async function returnFilmRollCore(tx: Tx, input: z.infer<typeof returnFilmRollSchema>, actor: Actor) {
-  if (!hasPermission(actor.permissions, "manufacturing.run.manage")) throw new Error("You do not have permission to return film rolls");
   const data = returnFilmRollSchema.parse(input);
+  const [run] = await tx.select({ operatorId: mixingRuns.operatorId, warehouseId: mixingRuns.warehouseId, status: mixingRuns.status }).from(mixingRuns).where(eq(mixingRuns.id, data.mixingRunId));
+  if (!run) throw new Error("Mixing batch not found");
+  authorizePacking(actor, run.operatorId);
+  if (run.status !== "completed") throw new Error("Rolls can be returned only from a batch that is ready to pack.");
   const [found] = await tx.select({ warehouseId: filmRolls.warehouseId, materialId: filmRolls.materialId }).from(filmRolls).where(eq(filmRolls.id, data.rollId));
   if (!found) throw new Error("Film roll not found.");
+  if (found.warehouseId !== run.warehouseId) throw new Error("This roll is on another factory floor.");
   const ref = { materialType: "packaging" as const, materialId: found.materialId };
   // Stock first, then the roll: the same lock order as packing.
   await lockMaterialStock(tx, [found.warehouseId], [ref]);
