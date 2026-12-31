@@ -45,10 +45,8 @@ export const systemActivityLog = pgTable(
     // e.g. "INV-00451", "Ahmed Khan", "Run #PR-0087"
     entityLabel: text("entity_label"),
 
-    // Who performed the action
-    actorId: text("actor_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "set null" }),
+    // Who performed the action. Cleared when that user is deleted; actorName keeps who it was.
+    actorId: text("actor_id").references(() => user.id, { onDelete: "set null" }),
     actorName: text("actor_name").notNull(),
 
     // One-line human summary:
