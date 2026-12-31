@@ -272,7 +272,9 @@ describe("production migration integration", () => {
         const expected =
           table === "public.sales_returns" && column === "status"
             ? { ...original, default: "'requested'" }
-            : original;
+            : table === "public.system_activity_log" && column === "actor_id"
+              ? { ...original, notNull: false } // cleared when the user is deleted
+              : original;
         expect(
           latest.tables[table].columns[column],
           `${table}.${column}`,

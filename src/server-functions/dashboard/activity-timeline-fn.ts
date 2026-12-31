@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { desc, eq, and, gte, lte, ilike, or, count } from "drizzle-orm";
+import { desc, eq, and, gte, lte, ilike, or, count, isNotNull } from "drizzle-orm";
 import { db, systemActivityLog } from "@/db";
 import { requireSuperAdminMiddleware, requireActivityTimelineManageMiddleware } from "@/lib/middlewares";
 import { logActivity } from "@/lib/activity-logger.server";
@@ -134,6 +134,8 @@ export const getActivityFilterOptionsFn = createServerFn({ method: "GET" })
           name: systemActivityLog.actorName,
         })
         .from(systemActivityLog)
+        // Deleted users have no id left to filter by.
+        .where(isNotNull(systemActivityLog.actorId))
         .orderBy(systemActivityLog.actorId),
     ]);
 
@@ -141,7 +143,7 @@ export const getActivityFilterOptionsFn = createServerFn({ method: "GET" })
       modules: modules.map((m) => m.value),
       actions: actions.map((a) => a.value),
       entityTypes: entityTypes.map((e) => e.value),
-      actors: actors.map((a) => ({ id: a.id, name: a.name })),
+      actors: actors.flatMap((a) => (a.id ? [{ id: a.id, name: a.name }] : [])),
     };
   });
 
