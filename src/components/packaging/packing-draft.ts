@@ -20,7 +20,7 @@ export const emptyFilmRoll = (): FilmRollDraft => ({ weightKg: "", finished: fal
 export const carriedFilmRoll = (roll: { id: string; remainingKg: string }): FilmRollDraft => ({ weightKg: roll.remainingKg, finished: false, packs: "", carriedRollId: roll.id });
 
 // The rolls as the operator sees them: the open roll is always roll 1, with its kg left (never typed).
-// A saved draft made for another roll (or none) starts again from the roll now on the machine.
+// Rolls typed for another roll (or none) start again from the roll now on the machine.
 export function effectiveRolls(saved: FilmRollDraft[], openRoll: { id: string; remainingKg: string } | null) {
   const stale = saved.length > 0 && (saved[0].carriedRollId || "") !== (openRoll?.id ?? "");
   if (!saved.length || stale) return [openRoll ? carriedFilmRoll(openRoll) : emptyFilmRoll()];
@@ -67,7 +67,8 @@ export const packingSubmissionSchema = z.object({
     .default([]),
 });
 
-export const packingDraftSchema = z.object({
+// The packing form as typed. It lives only in the page and is never saved.
+const packingDraftSchema = z.object({
   version: z.literal(1),
   requestId: z.string(),
   packedAt: z.string(),
@@ -75,18 +76,16 @@ export const packingDraftSchema = z.object({
   lossBulk: z.string(),
   lossReason: z.string(),
   lossNote: z.string().default(""),
-  // Older drafts saved "used". It is dropped, and the operator types the count again.
   materialUse: z
     .record(z.string(), z.object({
       taken: z.string().default(""),
       reason: z.string().default(""),
       note: z.string().default(""),
       rolls: z.array(filmRollDraftSchema).default([]),
-      // KG packaging used by count instead of on a reel. Older drafts are reels.
+      // KG packaging used by count instead of on a reel.
       byCount: z.boolean().optional(),
     }))
     .default({}),
-  // Drafts saved before lots existed have no picks.
   lotPicks: z.record(z.string(), z.array(lotPickSchema)).default({}),
   submitted: packingSubmissionSchema.optional(),
 });

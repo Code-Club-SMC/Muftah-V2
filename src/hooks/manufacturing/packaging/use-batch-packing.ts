@@ -5,7 +5,7 @@ import { editBatchProducedFn } from "@/server-functions/manufacturing/mixing/edi
 import { moveLeftoverFn, undoLeftoverMoveFn } from "@/server-functions/manufacturing/packaging/move-leftover-fn";
 import { recordBatchPackingFn } from "@/server-functions/manufacturing/packaging/record-batch-packing-fn";
 import { getOpenFilmRollsFn } from "@/server-functions/manufacturing/packaging/get-open-film-rolls-fn";
-import { returnFilmRollFn } from "@/server-functions/manufacturing/packaging/return-film-roll-fn";
+import { finishRollLateFn } from "@/server-functions/manufacturing/packaging/finish-roll-late-fn";
 import { invalidateStockQueries } from "@/lib/inventory/invalidate-stock";
 
 export function useBatchPacking(mixingRunId: string) {
@@ -47,19 +47,15 @@ export function useOpenFilmRolls() {
   return useQuery({ queryKey: ["film-rolls", "open"], queryFn: () => getOpenFilmRollsFn() });
 }
 
-// Takes an unfinished roll off the machine and back into stock.
-export function useReturnFilmRoll() {
+// Finishes the roll on the machine on the last packing that used it, when Finish roll was forgotten there.
+// That packing's costs change, so every batch screen and stock view refreshes.
+export function useFinishRollLate() {
   const client = useQueryClient();
+  const refresh = useRefreshBatchPacking();
   return useMutation({
-    mutationFn: (input: { rollId: string; mixingRunId: string }) => returnFilmRollFn({ data: input }),
+    mutationFn: (input: { rollId: string; mixingRunId: string }) => finishRollLateFn({ data: input }),
     retry: false,
-    onSuccess: () =>
-      Promise.all([
-        invalidateStockQueries(client),
-        client.invalidateQueries({ queryKey: ["film-rolls"] }),
-        client.invalidateQueries({ queryKey: ["batch-packing"] }),
-        client.invalidateQueries({ queryKey: ["consumption-history"] }),
-      ]),
+    onSuccess: (_result, input) => Promise.all([refresh(input.mixingRunId), client.invalidateQueries({ queryKey: ["batch-packing"] })]),
   });
 }
 

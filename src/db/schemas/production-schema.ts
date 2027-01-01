@@ -675,8 +675,7 @@ export const packingMaterialUse = pgTable("packing_material_use", {
 // Every physical film roll put on the packing machine. It leaves stock whole when put on, oldest stock first
 // (lotId is the oldest lot it came from). One open roll per film per factory floor; it carries from packing
 // to packing until finished. Each packing is charged its film at costPerKg; the packing that finishes the roll
-// takes the rest of totalCost, so the roll's cost is charged exactly once. A roll taken off the machine
-// unfinished is returned: its kg left go back to stock at the cost not yet charged, and returnedKg keeps the amount.
+// takes the rest of totalCost, so the roll's cost is charged exactly once.
 export const filmRolls = pgTable("film_rolls", {
   id: text("id").primaryKey().$defaultFn(() => createId()),
   warehouseId: text("warehouse_id").notNull().references(() => warehouses.id),
@@ -692,12 +691,9 @@ export const filmRolls = pgTable("film_rolls", {
   finishedReceiptId: text("finished_receipt_id").references(() => batchPackingReceipts.id),
   openedAt: timestamp("opened_at").notNull().defaultNow(),
   finishedAt: timestamp("finished_at"),
-  returnedKg: decimal("returned_kg", { precision: 12, scale: 3 }),
-  returnedById: text("returned_by_id").references(() => user.id),
-  returnedAt: timestamp("returned_at"),
 }, t => ({
   oneOpen: uniqueIndex("film_rolls_one_open_idx").on(t.warehouseId, t.materialId).where(sql`${t.status} = 'open'`),
-  status: check("film_rolls_status_check", sql`${t.status} IN ('open', 'finished', 'returned')`),
+  status: check("film_rolls_status_check", sql`${t.status} IN ('open', 'finished')`),
   amounts: check("film_rolls_amounts_check", sql`${t.remainingKg} >= 0 AND ${t.remainingKg} <= ${t.weightKg} AND ${t.costCharged} <= ${t.totalCost}`),
 }));
 

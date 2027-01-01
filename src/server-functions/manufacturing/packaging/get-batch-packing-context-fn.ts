@@ -60,11 +60,18 @@ export const getBatchPackingContextFn = createServerFn()
     // Film rolls on the machine for this floor: the next packing of each film continues its roll.
     const opener = alias(batchPackingReceipts, "opener");
     const openerRun = alias(mixingRuns, "opener_run");
-    const openRolls = await tx.select({ id: filmRolls.id, materialId: filmRolls.materialId, weightKg: filmRolls.weightKg, remainingKg: filmRolls.remainingKg, totalCost: filmRolls.totalCost, costCharged: filmRolls.costCharged, batchId: openerRun.batchId, openedAt: filmRolls.openedAt })
+    const openRolls = await tx.select({ id: filmRolls.id, materialId: filmRolls.materialId, weightKg: filmRolls.weightKg, remainingKg: filmRolls.remainingKg, batchId: openerRun.batchId, openedAt: filmRolls.openedAt })
       .from(filmRolls)
       .innerJoin(opener, eq(opener.id, filmRolls.openedReceiptId))
       .innerJoin(openerRun, eq(openerRun.id, opener.mixingRunId))
       .where(and(eq(filmRolls.warehouseId, run.warehouseId), eq(filmRolls.status, "open")));
+    // The batch of the last packing that used each roll: a roll used up there but not finished is finished on it.
+    const lastUses = openRolls.length ? await tx.select({ rollId: packingFilmRolls.filmRollId, batchId: mixingRuns.batchId })
+      .from(packingFilmRolls)
+      .innerJoin(batchPackingReceipts, eq(batchPackingReceipts.id, packingFilmRolls.receiptId))
+      .innerJoin(mixingRuns, eq(mixingRuns.id, batchPackingReceipts.mixingRunId))
+      .where(inArray(packingFilmRolls.filmRollId, openRolls.map(roll => roll.id)))
+      .orderBy(desc(packingFilmRolls.createdAt), desc(packingFilmRolls.position)) : [];
     return {
       leftover: { out: leftoverOut, in: leftoverIn, targets },
       warehouseId: run.warehouseId,
@@ -77,8 +84,7 @@ export const getBatchPackingContextFn = createServerFn()
         hasShortfallReason: !!run.shortfallReasonCode,
       },
       producedChanges: changes,
-      // Cost left on a roll only for people who see production costs.
-      openRolls: openRolls.map(roll => (seesCosts ? roll : { ...roll, totalCost: null, costCharged: null })),
+      openRolls: openRolls.map(roll => ({ ...roll, lastBatchId: lastUses.find(use => use.rollId === roll.id)?.batchId ?? roll.batchId })),
       formats: formats.map(format => ({ id: format.id, name: format.name, fillAmount: format.fillAmount ?? "0", fillUnit: format.fillUnit ?? "", containersPerCarton: format.containersPerCarton ?? 0, usesCartons: !!format.cartonPackagingId && (format.containersPerCarton ?? 0) > 0 })),
       receipts: receipts.map(receipt => {
         const receiptAllocations = allocations.filter(allocation => allocation.packingReceiptId === receipt.id);

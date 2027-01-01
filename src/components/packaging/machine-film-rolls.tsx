@@ -12,80 +12,80 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { useReturnFilmRoll } from "@/hooks/manufacturing/packaging/use-batch-packing";
-import { formatPKRPrecise } from "@/lib/currency-format";
+import { useFinishRollLate } from "@/hooks/manufacturing/packaging/use-batch-packing";
 
-type Roll = { id: string; materialId: string; remainingKg: string; batchId: string; totalCost: string | null; costCharged: string | null };
+type Roll = { id: string; materialId: string; remainingKg: string; lastBatchId: string };
 
 const kg = (value: string) => new Big(value).toString();
 
-// Film rolls on the machine on this batch's floor. A roll not to be continued can go back to stock from here.
-export function MachineFilmRolls({ mixingRunId, rolls, materials, canReturn, locked }: {
+// Film rolls on the machine on this batch's floor. A roll that was used up in its last packing,
+// where nobody pressed Finish roll, is finished there so its loss lands on that batch.
+export function MachineFilmRolls({ mixingRunId, rolls, materials, canFinish, locked }: {
   mixingRunId: string;
   rolls: Roll[];
   materials: { id: string; name: string }[];
-  canReturn: boolean;
+  canFinish: boolean;
   locked: boolean;
 }) {
-  const [returning, setReturning] = useState<Roll | null>(null);
-  const returnRoll = useReturnFilmRoll();
+  const [finishing, setFinishing] = useState<Roll | null>(null);
+  const finish = useFinishRollLate();
   if (rolls.length === 0) return null;
   const name = (roll: Roll) => materials.find((item) => item.id === roll.materialId)?.name ?? "Film";
 
   const confirm = () => {
-    if (!returning) return;
-    returnRoll.mutate({ rollId: returning.id, mixingRunId }, {
+    if (!finishing) return;
+    finish.mutate({ rollId: finishing.id, mixingRunId }, {
       onSuccess: (result) => {
-        toast.success(`${kg(result.returnedKg)} kg of ${name(returning)} is back in stock`);
-        setReturning(null);
+        toast.success(`${name(finishing)} roll finished on batch ${result.batchId}. ${kg(result.lossKg)} kg recorded as loss there.`);
+        setFinishing(null);
       },
-      onError: (error) => toast.error(error instanceof Error ? error.message : "The roll could not be returned"),
+      onError: (error) => toast.error(error instanceof Error ? error.message : "The roll could not be finished"),
     });
   };
-  const worth = returning?.totalCost != null && returning.costCharged != null
-    ? `, worth ${formatPKRPrecise(new Big(returning.totalCost).minus(returning.costCharged).toString())}`
-    : "";
 
   return (
     <section aria-label="Film rolls on the machine" className="flex flex-col gap-2 rounded-lg border p-4">
       <h3 className="text-sm font-medium">Film rolls on the machine</h3>
+      <p className="text-sm text-muted-foreground">
+        The next packing of each film continues its roll. If a roll was used up but Finish roll was not pressed, finish it on its last batch.
+      </p>
       <ul className="flex flex-col gap-2">
         {rolls.map((roll) => (
           <li key={roll.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
             <span>
               <span className="font-medium">{name(roll)}</span>
-              <span className="text-muted-foreground tabular-nums">{` · ${kg(roll.remainingKg)} kg left · from ${roll.batchId}`}</span>
+              <span className="text-muted-foreground tabular-nums">{` · ${kg(roll.remainingKg)} kg left · last used in ${roll.lastBatchId}`}</span>
             </span>
-            {canReturn && (
-              <Button type="button" variant="outline" size="sm" aria-label={`Return ${name(roll)} roll to stock`}
-                disabled={locked || new Big(roll.remainingKg).lte(0)} onClick={() => setReturning(roll)}>
-                Return to stock
+            {canFinish && (
+              <Button type="button" variant="outline" size="sm" aria-label={`Finish ${name(roll)} roll on batch ${roll.lastBatchId}`}
+                disabled={locked || new Big(roll.remainingKg).lte(0)} onClick={() => setFinishing(roll)}>
+                {`Used up in ${roll.lastBatchId}`}
               </Button>
             )}
           </li>
         ))}
       </ul>
 
-      <AlertDialog open={!!returning} onOpenChange={(open) => !open && !returnRoll.isPending && setReturning(null)}>
+      <AlertDialog open={!!finishing} onOpenChange={(open) => !open && !finish.isPending && setFinishing(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Return this roll to stock?</AlertDialogTitle>
+            <AlertDialogTitle>Finish this roll on its last batch?</AlertDialogTitle>
             <AlertDialogDescription>
-              {returning
-                ? `${kg(returning.remainingKg)} kg of ${name(returning)} goes back to stock${worth}. The roll comes off the machine, so the next packing of this film starts a new roll. This can't be undone.`
+              {finishing
+                ? `The ${name(finishing)} roll is finished on batch ${finishing.lastBatchId}'s last packing. Its ${kg(finishing.remainingKg)} kg left is recorded there as loss, and that batch's pack cost goes up by the roll's cost not yet charged. The next packing of this film starts a new roll. This can't be undone.`
                 : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={returnRoll.isPending}>Go back</AlertDialogCancel>
+            <AlertDialogCancel disabled={finish.isPending}>Go back</AlertDialogCancel>
             <AlertDialogAction
-              disabled={returnRoll.isPending}
+              disabled={finish.isPending}
               onClick={(event) => {
                 event.preventDefault();
                 confirm();
               }}
             >
-              {returnRoll.isPending ? "Returning..." : "Return to stock"}
+              {finish.isPending ? "Finishing..." : "Finish roll"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
