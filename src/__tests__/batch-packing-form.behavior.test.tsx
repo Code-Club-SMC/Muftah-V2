@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   edit: vi.fn(),
   move: vi.fn(),
   undo: vi.fn(),
+  finishLate: vi.fn(),
 }));
 vi.mock("@/hooks/stock/use-material-lots", () => ({
   useMaterialLots: (_warehouseId: string, _type: string, ids: string[]) => ({
@@ -37,13 +38,14 @@ vi.mock(
 );
 vi.mock("@/server-functions/manufacturing/mixing/edit-batch-produced-fn", () => ({ editBatchProducedFn: mocks.edit }));
 vi.mock("@/server-functions/manufacturing/packaging/move-leftover-fn", () => ({ moveLeftoverFn: mocks.move, undoLeftoverMoveFn: mocks.undo }));
+vi.mock("@/server-functions/manufacturing/packaging/finish-roll-late-fn", () => ({ finishRollLateFn: mocks.finishLate }));
 vi.mock("@/hooks/use-viewer-access", () => ({
   useViewerAccess: () => ({
     data: { user: { id: "operator-1" } },
     isPending: false,
   }),
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 import { BatchPackingForm } from "@/components/packaging/batch-packing-form";
 import { formatPKRPrecise } from "@/lib/currency-format";
 
@@ -76,7 +78,7 @@ function context() {
       hasShortfallReason: false,
     },
     producedChanges: [],
-    openRolls: [] as { id: string; materialId: string; weightKg: string; remainingKg: string; batchId: string; openedAt: string }[],
+    openRolls: [] as { id: string; materialId: string; weightKg: string; remainingKg: string; batchId: string; lastBatchId?: string; openedAt: string }[],
     formats: [
       format("100", "Rs.100", "250", 40),
       format("200", "Rs.200", "500", 20),
@@ -268,7 +270,7 @@ describe("batch packing operator form", () => {
       { recipeId: "150", fullCartons: 10, partialPacks: 0, loosePacks: 0 },
       { recipeId: "300", fullCartons: 0, partialPacks: 0, loosePacks: 100 },
     ]);
-    await waitFor(() => expect(localStorage.getItem(storageKey)).toBeNull());
+    expect(localStorage.getItem(storageKey)).toBeNull();
   });
 
   it("asks for carton lots and blocks review until they add up", async () => {
@@ -348,23 +350,27 @@ describe("batch packing operator form", () => {
     ).toBeTruthy();
   });
 
-  it("restores counts after refresh without posting stock", async () => {
+  it("never saves a draft: counts are gone after refresh", async () => {
     const first = mount();
     await add("100");
     count("Rs.100: Full cartons", "20");
-    await waitFor(() =>
-      expect(localStorage.getItem(storageKey)).toContain('"fullCartons":"20"'),
-    );
+    expect(Object.keys(localStorage)).toEqual([]);
+    expect(screen.queryByText(/Draft saved/)).toBeNull();
     first.unmount();
     mount();
-    expect(
-      (
-        (await screen.findByLabelText(
-          "Rs.100: Full cartons",
-        )) as HTMLInputElement
-      ).value,
-    ).toBe("20");
+    await screen.findByText("Record packing");
+    expect(screen.queryByLabelText("Rs.100: Full cartons")).toBeNull();
     expect(mocks.record).not.toHaveBeenCalled();
+  });
+
+  it("removes drafts that older versions saved in this browser", async () => {
+    localStorage.setItem(storageKey, JSON.stringify({ version: 1, lines: [{ recipeId: "100", fullCartons: "20" }] }));
+    localStorage.setItem("titan:batch-packing:v1:operator-1:batch-2", "{}");
+    localStorage.setItem("other-app-key", "keep");
+    mount();
+    await screen.findByText("Record packing");
+    expect(Object.keys(localStorage)).toEqual(["other-app-key"]);
+    expect(screen.queryByLabelText("Rs.100: Full cartons")).toBeNull();
   });
 
   it("preserves the exact payload across a failed response and retry", async () => {
@@ -537,6 +543,36 @@ describe("batch packing operator form", () => {
     expect(within(card).getByText("New stock 1.000 kg · Loss 0.000 kg")).toBeTruthy();
     // Film has no lot picker: a new roll leaves stock whole, oldest stock first.
     expect(within(card).queryByLabelText(/^Lot /)).toBeNull();
+  });
+
+  it("reminds before confirming that a roll stays on the machine unfinished", async () => {
+    mocks.context.mockResolvedValue({
+      ...context(),
+      formats: [format("300", "Rs.300", "1000", 0)],
+      materials: [{ id: "pouch", name: "Film", measuredInKg: true, weightPerPack: "5.000" }, { id: "carton", name: "Carton", measuredInKg: false, weightPerPack: null }],
+      openRolls: [{ id: "r1", materialId: "pouch", weightKg: "30.000", remainingKg: "25.000", batchId: "A0006", lastBatchId: "A0007", openedAt: "2026-12-08T06:00:00Z" }],
+    });
+    mount();
+    await add("300");
+    count("Rs.300: Loose packs", "100");
+    fireEvent.click(screen.getByRole("button", { name: "Review packing" }));
+    expect(screen.getByText("Is the film roll finished?")).toBeTruthy();
+    expect(screen.getByText("Film stays on the machine with 24.5 kg left.")).toBeTruthy();
+  });
+
+  it("finishes a forgotten roll on the batch that last used it", async () => {
+    mocks.finishLate.mockResolvedValue({ success: true, batchId: "A0007", lossKg: "0.249" });
+    mocks.context.mockResolvedValue({
+      ...context(),
+      materials: [{ id: "pouch", name: "Film", measuredInKg: true, weightPerPack: "5.000" }],
+      openRolls: [{ id: "r1", materialId: "pouch", weightKg: "9.000", remainingKg: "0.249", batchId: "A0006", lastBatchId: "A0007", openedAt: "2026-12-08T06:00:00Z" }],
+    });
+    mount();
+    expect(await screen.findByText(/0.249 kg left · last used in A0007/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Finish Film roll on batch A0007" }));
+    expect(await screen.findByText(/recorded there as loss/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Finish roll" }));
+    await waitFor(() => expect(mocks.finishLate).toHaveBeenCalledWith({ data: { rollId: "r1", mixingRunId: "batch-1" } }));
   });
 
   it("continues the roll on the machine and sends it as roll 1, with no film lot picks", async () => {

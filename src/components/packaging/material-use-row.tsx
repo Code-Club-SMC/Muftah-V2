@@ -18,6 +18,16 @@ function filmFor(input: RowInput) {
   return filmRollUse({ name: input.name, rolls: rollsInput(effectiveRolls(input.value?.rolls ?? [], input.openRoll ?? null)), totalPacks: Number(input.needed), gramsPerPack: input.gramsPerShopper });
 }
 
+// KG left on the last roll when this packing leaves it on the machine unfinished. Null when finished or not yet valid.
+export function rollsLeftOn(input: RowInput) {
+  try {
+    const last = filmFor(input).rolls.at(-1);
+    return last && !last.finished ? new Big(last.leftKg).toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 // What leaves stock: for film, the new rolls put on (whole); for counted packaging, the larger of taken
 // and needed, which the lot picks must add up to; for KG packaging by count, that count's KG.
 // Blank until the operator has typed enough to know.

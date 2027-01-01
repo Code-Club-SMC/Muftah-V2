@@ -39,7 +39,7 @@ import { useMaterialLots } from "@/hooks/stock/use-material-lots";
 import type { LotPick } from "@/lib/inventory/material-lots";
 import { packagingUnit } from "@/lib/inventory/material-units";
 import { POWDER_LOSS_REASONS, checkReason, type PACKING_REASONS } from "@/lib/production/material-use";
-import { materialUseErrors, stockOutFor, usesRolls, type MaterialUseDraft } from "./material-use-row";
+import { materialUseErrors, rollsLeftOn, stockOutFor, usesRolls, type MaterialUseDraft } from "./material-use-row";
 import { FormatMaterials, type FormatMaterialItem } from "./format-materials";
 import { newRollLots } from "./film-rolls-editor";
 import { BatchProducedEditor } from "./batch-produced-editor";
@@ -50,7 +50,6 @@ import { MachineFilmRolls } from "./machine-film-rolls";
 import {
   emptyPackingLine,
   newPackingDraft,
-  packingDraftSchema,
   packingLineInput,
   rollsInput,
   effectiveRolls,
@@ -124,7 +123,6 @@ export function BatchPackingForm({ mixingRunId }: { mixingRunId: string }) {
     <BatchPackingEditor
       key={`${viewer.data.user.id}:${mixingRunId}`}
       data={query.data}
-      actorId={viewer.data.user.id}
       refresh={() => query.refetch()}
     />
   );
@@ -132,19 +130,15 @@ export function BatchPackingForm({ mixingRunId }: { mixingRunId: string }) {
 
 export function BatchPackingEditor({
   data,
-  actorId,
   refresh,
 }: {
   data: PackingContext;
-  actorId: string;
   refresh: () => Promise<unknown>;
 }) {
   const { batch, formats, receipts } = data;
-  const storageKey = `titan:batch-packing:v1:${actorId}:${batch.id}`;
   const [draft, setDraft] = useState<PackingDraft | null>(null);
   const [review, setReview] = useState(false);
   const [message, setMessage] = useState("");
-  const [storageError, setStorageError] = useState("");
   const [checking, setChecking] = useState(false);
   const [saved, setSaved] = useState(false);
   const [editingProduced, setEditingProduced] = useState(false);
@@ -157,41 +151,15 @@ export function BatchPackingEditor({
   const shownMaterialIds = new Set([...needs.keys(), ...(draft?.lines ?? []).flatMap((line) => formatMaterialIds(data, line.recipeId))]);
   const lots = useMaterialLots(data.warehouseId, "packaging", [...shownMaterialIds]);
 
+  // Packing is never saved as a draft: every visit starts empty. Drafts older versions left in this browser are removed.
   useEffect(() => {
     try {
-      const stored = localStorage.getItem(storageKey);
-      if (stored) {
-        const parsed = packingDraftSchema.safeParse(JSON.parse(stored));
-        if (!parsed.success)
-          throw new Error(
-            "The saved draft could not be restored. Check your counts before continuing.",
-          );
-        setDraft(parsed.data);
-        setReview(!!parsed.data.submitted);
-      } else setDraft(newPackingDraft());
-    } catch (caught) {
-      setMessage(
-        caught instanceof Error
-          ? caught.message
-          : "Unable to restore this draft.",
-      );
-      setDraft(newPackingDraft());
-    }
-  }, [storageKey]);
-
-  useEffect(() => {
-    if (!draft) return;
-    try {
-      if (draft.lines.length || draft.submitted)
-        localStorage.setItem(storageKey, JSON.stringify(draft));
-      else localStorage.removeItem(storageKey);
-      setStorageError("");
+      for (const key of Object.keys(localStorage)) if (key.startsWith("titan:batch-packing:")) localStorage.removeItem(key);
     } catch {
-      setStorageError(
-        "This browser cannot save your draft. Allow browser storage before confirming packing.",
-      );
+      // Browser storage blocked: nothing was saved there.
     }
-  }, [draft, storageKey]);
+    setDraft(newPackingDraft());
+  }, [batch.id]);
 
   useEffect(() => {
     if (
@@ -312,6 +280,12 @@ export function BatchPackingEditor({
       lots: lots.data?.[materialId] ?? [],
     };
   });
+  // Film rolls this packing leaves on the machine, for the reminder before confirming.
+  const rollsLeft = needed.flatMap((item) => {
+    if (!usesRolls({ measuredInKg: item.measuredInKg, value: item.use })) return [];
+    const leftKg = rollsLeftOn({ name: item.name, measuredInKg: true, needed: item.required, gramsPerShopper: item.gramsPerShopper, value: item.use, openRoll: item.openRoll });
+    return leftKg ? [{ name: item.name, leftKg }] : [];
+  });
   const materialsFor = (recipeId: string) => formatMaterialIds(data, recipeId);
   const materialItem = (materialId: string, counted: boolean): FormatMaterialItem => {
     const material = data.materials.find((item) => item.id === materialId);
@@ -396,17 +370,7 @@ export function BatchPackingEditor({
         ...(item.use?.note.trim() ? { note: item.use.note.trim() } : {}),
       })),
     };
-    const next = { ...draft, submitted: submission };
-    // Persist before sending so a refresh after a lost response retries the same receipt.
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(next));
-    } catch {
-      setStorageError(
-        "This browser cannot save your draft. Allow browser storage before confirming packing.",
-      );
-      return;
-    }
-    setDraft(next);
+    setDraft({ ...draft, submitted: submission });
     setMessage("");
     mutation.mutate(
       { data: submission },
@@ -473,13 +437,6 @@ export function BatchPackingEditor({
             factory floor.
           </p>
         </div>
-        {draft.lines.length > 0 && !storageError && (
-          <p role="status" className="text-sm text-muted-foreground">
-            {draft.submitted
-              ? "Submission saved for safe retry"
-              : "Draft saved on this device"}
-          </p>
-        )}
       </header>
 
       <dl className="grid grid-cols-2 gap-4 rounded-xl border bg-muted/30 p-5 sm:grid-cols-3">
@@ -514,7 +471,7 @@ export function BatchPackingEditor({
         </div>
       </dl>
       <LeftoverMoves batch={batch} leftover={data.leftover} locked={locked} />
-      <MachineFilmRolls mixingRunId={batch.id} rolls={data.openRolls} materials={data.materials} canReturn={batch.canRecord} locked={locked} />
+      <MachineFilmRolls mixingRunId={batch.id} rolls={data.openRolls} materials={data.materials} canFinish={batch.canRecord} locked={locked} />
 
       {saved && (
         <Alert>
@@ -544,12 +501,6 @@ export function BatchPackingEditor({
           </AlertDescription>
         </Alert>
       )}
-      {storageError && (
-        <Alert variant="destructive">
-          <AlertTitle>Draft storage unavailable</AlertTitle>
-          <AlertDescription>{storageError}</AlertDescription>
-        </Alert>
-      )}
       {message && (
         <div ref={errorRef} tabIndex={-1}>
           <Alert variant="destructive">
@@ -570,7 +521,7 @@ export function BatchPackingEditor({
           <Button
             type="button"
             className="min-h-11"
-            disabled={!valid || editingDisabled || !!storageError}
+            disabled={!valid || editingDisabled}
             onClick={() => setReview(true)}
           >
             Review
@@ -907,7 +858,7 @@ export function BatchPackingEditor({
                   type="submit"
                   size="lg"
                   className="min-h-12 whitespace-normal"
-                  disabled={!valid || editingDisabled || !!storageError}
+                  disabled={!valid || editingDisabled}
                 >
                   Review packing
                 </Button>
@@ -969,6 +920,19 @@ export function BatchPackingEditor({
                   </li>
                 ))}
               </ul>
+              {rollsLeft.length > 0 && !draft.submitted && (
+                <Alert className="border-amber-500/50 bg-amber-500/10">
+                  <AlertTitle>Is the film roll finished?</AlertTitle>
+                  <AlertDescription>
+                    <ul className="flex flex-col gap-1">
+                      {rollsLeft.map((roll) => (
+                        <li key={roll.name}>{`${roll.name} stays on the machine with ${roll.leftKg} kg left.`}</li>
+                      ))}
+                    </ul>
+                    If a roll is used up, press Edit counts and then Finish roll, so its leftover is recorded as loss on this batch.
+                  </AlertDescription>
+                </Alert>
+              )}
               <Separator />
               <p className="text-sm">
                 {amount(bulk)} used in packs · {amount(loss)} lost ·{" "}
