@@ -537,7 +537,9 @@ describe("batch packing operator form", () => {
     mount();
     await add("300");
     const card = screen.getByRole("region", { name: "Packing format Rs.300" });
+    expect(within(card).getByText("Type the weight of the roll you put on the machine, in kg.")).toBeTruthy();
     fireEvent.change(within(card).getByLabelText("Film roll 1 weight (kg)"), { target: { value: "1" } });
+    expect(within(card).queryByText("Type the weight of the roll you put on the machine, in kg.")).toBeNull();
     count("Rs.300: Loose packs", "100");
     expect(within(card).getByText("Needs 0.500 kg")).toBeTruthy();
     expect(within(card).getByText("New stock 1.000 kg · Loss 0.000 kg")).toBeTruthy();
@@ -568,10 +570,10 @@ describe("batch packing operator form", () => {
       openRolls: [{ id: "r1", materialId: "pouch", weightKg: "9.000", remainingKg: "0.249", batchId: "A0006", lastBatchId: "A0007", openedAt: "2026-12-08T06:00:00Z" }],
     });
     mount();
-    expect(await screen.findByText(/0.249 kg left · last used in A0007/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Finish Film roll on batch A0007" }));
-    expect(await screen.findByText(/recorded there as loss/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Finish roll" }));
+    expect(await screen.findByText("0.249 kg left on it · last packed in batch A0007")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Film roll is empty" }));
+    expect(await screen.findByText(/counts as waste in batch A0007/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Yes, roll is empty" }));
     await waitFor(() => expect(mocks.finishLate).toHaveBeenCalledWith({ data: { rollId: "r1", mixingRunId: "batch-1" } }));
   });
 

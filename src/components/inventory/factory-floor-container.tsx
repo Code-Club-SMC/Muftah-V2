@@ -55,7 +55,7 @@ const tabContentVariants: Variants = {
 
 // ── Component ──────────────────────────────────────────────────────────────
 
-export const FactoryFloorContainer = () => {
+export const FactoryFloorContainer = ({ tab, onTabChange }: { tab?: string; onTabChange?: (tab: string) => void } = {}) => {
   const { data: viewerAccess } = useViewerAccess();
   const { data: factoryFloor } = useSuspenseQuery({
     queryKey: ["factory-floor"],
@@ -84,7 +84,10 @@ export const FactoryFloorContainer = () => {
     refetchInterval: 50000,
   });
 
-  const [activeTab, setActiveTab] = useState("raw");
+  // The page keeps the open tab in the link when it passes one in; otherwise it is local.
+  const [localTab, setLocalTab] = useState("raw");
+  const activeTab = tab ?? localTab;
+  const setActiveTab = onTabChange ?? setLocalTab;
   const [packagingKind, setPackagingKind] = useState("all");
   const [isAddFactoryOpen, setAddFactoryOpen] = useState(false);
   const [adjustDialogOpen, setAdjustDialogOpen] = useState(false);

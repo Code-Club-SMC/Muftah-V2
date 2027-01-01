@@ -108,7 +108,7 @@ export const adjustmentLog = pgTable(
     // RETURN_GOOD | RETURN_DAMAGED
     // RECONCILIATION | INTEGRITY_CORRECTION
     // QC_HOLD_APPLIED | QC_HOLD_CLEARED | QC_HOLD_CONDEMNED
-    // UNSEALED
+    // UNSEALED | LOOSE_BOXED (loose packs on the floor put into this carton)
     type: text("type").notNull(),
 
     packsBefore: integer("packs_before").notNull(),

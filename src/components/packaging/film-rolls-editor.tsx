@@ -97,6 +97,7 @@ export function FilmRollsEditor({ name, rolls: saved, totalPacks, gramsPerPack, 
       <div className="flex flex-wrap items-center gap-2">
         {result && typed && <span className="text-sm font-medium tabular-nums">{`New stock ${result.newStockKg} kg · Loss ${result.lossKg} kg`}</span>}
         {!result && typed && <span className="text-sm text-destructive">{error}</span>}
+        {!typed && <span className="text-sm text-destructive">Type the weight of the roll you put on the machine, in kg.</span>}
         <span className="ml-auto flex">
           {!lastRoll.finished && (
             <Button type="button" variant="outline" size="sm" aria-label={`Finish ${lastLabel}`} disabled={disabled} onClick={() => change(lastIndex, { finished: true })}>Finish roll</Button>

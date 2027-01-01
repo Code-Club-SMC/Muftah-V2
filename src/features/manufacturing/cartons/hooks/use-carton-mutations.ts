@@ -15,6 +15,8 @@ import {
   closeBatchFn,
   reopenBatchFn,
   addCartonsFn,
+  boxLoosePacksFn,
+  getLoosePacksOverviewFn,
   transferPacksFn,
   dispatchCartonsFn,
   processReturnFn,
@@ -236,6 +238,30 @@ export function useAddCartons() {
     },
     onError: (error: Error) => {
       toast.error(error.message || "Failed to add cartons.");
+    },
+  });
+}
+
+// Loose packs on each floor for a product, with room in part-filled cartons and empty cartons in stock.
+export function useLoosePacksOverview(recipeId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["cartons", "loose-packs", recipeId],
+    queryFn: () => getLoosePacksOverviewFn({ data: { recipeId } }),
+    enabled: enabled && !!recipeId,
+  });
+}
+
+export function useBoxLoosePacks() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { recipeId: string; warehouseId: string; packs: number }) => boxLoosePacksFn({ data: payload }),
+    onSuccess: async (result) => {
+      await invalidateStockQueries(queryClient);
+      await queryClient.invalidateQueries({ queryKey: cartonKeys.all() });
+      toast.success(`Packed into cartons: ${result.filled} topped up, ${result.newCartons} new.`);
+    },
+    onError: (error: Error) => {
+      toast.error(error.message || "Could not pack loose packs into cartons.");
     },
   });
 }

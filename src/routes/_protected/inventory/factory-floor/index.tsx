@@ -1,10 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
 import { Suspense } from "react";
 import { GenericLoader } from "@/components/custom/generic-loader";
 import { FactoryFloorContainer } from "@/components/inventory/factory-floor-container";
 import { getFactoryFloorStockFn } from "@/server-functions/inventory/factory-floor/get-factory-floor-stocks-fn";
 
 export const Route = createFileRoute("/_protected/inventory/factory-floor/")({
+  // The open tab lives in the link, so coming back from a carton page lands on Finished goods.
+  validateSearch: (search) => z.object({ tab: z.enum(["raw", "packaging", "stickers", "mixed", "finished"]).optional().catch(undefined) }).parse(search),
   loader: async ({ context }) => {
     void context.queryClient.prefetchQuery({
       queryKey: ["factory-floor"],
@@ -15,6 +18,8 @@ export const Route = createFileRoute("/_protected/inventory/factory-floor/")({
 });
 
 function RouteComponent() {
+  const { tab } = Route.useSearch();
+  const navigate = Route.useNavigate();
   return (
     <main className="flex-1 overflow-y-auto">
       <div className="flex flex-col min-h-full p-8">
@@ -36,7 +41,7 @@ function RouteComponent() {
               />
             }
           >
-            <FactoryFloorContainer />
+            <FactoryFloorContainer tab={tab} onTabChange={(next) => void navigate({ search: { tab: next as typeof tab }, replace: true })} />
           </Suspense>
         </div>
       </div>
