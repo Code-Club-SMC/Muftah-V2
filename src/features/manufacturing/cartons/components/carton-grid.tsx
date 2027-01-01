@@ -1,6 +1,6 @@
 import { useState, useMemo, useCallback } from "react";
 import { useParams } from "@tanstack/react-router";
-import { MoreHorizontal, Box, Package, Archive, ShieldAlert, Scale, Plus, Layers, Trash2, Copy, Check } from "lucide-react";
+import { MoreHorizontal, Package, ShieldAlert, Scale, Plus, Layers, Trash2, Copy, Check } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -75,7 +75,17 @@ type Props = {
   onReleaseHold?: (carton: CartonRow) => void;
   onViewAuditLog?: (carton: CartonRow) => void;
   onTransfer?: (carton: CartonRow) => void;
+  // Off on a page that is already about one product: every card would repeat its name.
+  showSku?: boolean;
+  emptyText?: string;
 };
+
+// Grams read better as kg once they pass 1,000.
+function weightLabel(amount: number, unit = "g") {
+  if (unit === "g" && amount >= 1000) return `${(amount / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })} kg`;
+  if (unit === "ml" && amount >= 1000) return `${(amount / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 })} L`;
+  return `${amount.toLocaleString()} ${unit}`;
+}
 
 export function CartonGrid({
   data,
@@ -95,6 +105,8 @@ export function CartonGrid({
   onReleaseHold,
   onViewAuditLog,
   onTransfer,
+  showSku = true,
+  emptyText,
 }: Props) {
   const { runId } = useParams({ strict: false });
   const bulkMutation = useBulkCartonOperation(runId || "");
@@ -193,7 +205,7 @@ export function CartonGrid({
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-4">
           {Array.from({ length: 12 }).map((_, i) => (
-            <div key={i} className="h-[260px] rounded-xl border border-border/60 bg-muted/20 animate-pulse" />
+            <div key={i} className="h-40 rounded-xl border border-border/60 bg-muted/20 animate-pulse" />
           ))}
         </div>
       </div>
@@ -205,8 +217,8 @@ export function CartonGrid({
       <div className="py-16">
         <GenericEmpty
           icon={Package}
-          title="No Cartons Found"
-          description="Try adjusting your filters or adding new cartons to this batch."
+          title="No cartons here"
+          description={emptyText ?? "No cartons match this filter."}
         />
       </div>
     );
@@ -321,37 +333,39 @@ export function CartonGrid({
           const isOnHold = c.status === "ON_HOLD";
           const shortId = c.id.slice(-6).toUpperCase();
           const isSelected = selectedIds.has(c.id);
+          const isDone = ["DISPATCHED", "RETIRED", "ARCHIVED"].includes(c.status);
 
           return (
             <div
               key={c.id}
               onClick={() => toggleSelection(c.id)}
-              className={`relative group flex flex-col p-4 rounded-xl border transition-all duration-200 select-none cursor-pointer ${isSelected
-                ? "border-primary ring-2 ring-primary/20 bg-primary/[0.03] shadow-md"
+              className={`relative group flex min-h-40 flex-col p-4 rounded-xl border transition-colors duration-200 select-none cursor-pointer ${isSelected
+                ? "border-primary ring-2 ring-primary/20 bg-primary/[0.03]"
                 : isOnHold
                   ? "border-amber-500/50 bg-amber-500/5"
-                  : "border-border/60 hover:border-primary/50 bg-card hover:shadow-md"
+                  : isDone
+                    ? "border-border/60 bg-muted/20 hover:border-primary/50"
+                    : "border-border/60 hover:border-primary/50 bg-card"
                 }`}
             >
-              {/* Checkbox Overlay */}
-              <div className={`absolute top-3 left-3 z-20 transition-all duration-200 ${isSelected ? "opacity-100 scale-100" : "opacity-0 scale-95 group-hover:opacity-100 group-hover:scale-100"}`}>
+              {/* Top row: select, status, actions */}
+              <div className="flex items-center gap-2">
                 <Checkbox
                   checked={isSelected}
                   onCheckedChange={() => toggleSelection(c.id)}
-                  className={`bg-background shadow-sm transition-colors ${isSelected ? "border-primary bg-primary text-primary-foreground" : ""}`}
+                  aria-label={`Select carton ${shortId}`}
+                  className="bg-background"
                   onClick={(e) => e.stopPropagation()}
                 />
-              </div>
-
-              {/* Header: Status Badge & Actions */}
-              <div className="flex justify-between items-start mb-3 pl-8">
                 <CartonStatusBadge status={c.status} />
+                <span className="ml-auto" />
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
                     <Button
                       variant="ghost"
                       size="icon"
-                      className="size-7 -mr-2 -mt-2 opacity-0 group-hover:opacity-100 transition-opacity"
+                      className="size-8 -mr-2"
+                      aria-label={`Actions for carton ${shortId}`}
                     >
                       <MoreHorizontal className="size-4 text-muted-foreground" />
                     </Button>
@@ -401,57 +415,30 @@ export function CartonGrid({
                 </DropdownMenu>
               </div>
 
-              {/* ID & Icon */}
-              <div className="flex flex-col items-center justify-center flex-1 py-3 text-center">
-                {isOnHold ? (
-                  <ShieldAlert className="size-10 text-amber-500/80 mb-3" />
-                ) : c.status === "ARCHIVED" || c.status === "RETIRED" ? (
-                  <Archive className="size-10 text-muted-foreground/50 mb-3" />
-                ) : (
-                  <Box className="size-10 text-primary/80 mb-3" />
-                )}
+              {/* Pack count is what people look for first */}
+              <div className="mt-4 flex items-baseline gap-1.5">
+                <span className="text-3xl font-semibold tabular-nums tracking-tight">{c.currentPacks}</span>
+                <span className="text-sm text-muted-foreground tabular-nums">{`/ ${c.capacity} packs`}</span>
+              </div>
+              <PackCountBar current={c.currentPacks} capacity={c.capacity} size="sm" showLabel={false} className="mt-2 w-full [&>div]:w-full" />
 
-                <span className="text-base font-semibold text-foreground leading-tight px-2">
-                  {c.sku || "Unknown SKU"}
-                </span>
+              {showSku && (
+                <span className="mt-3 text-sm font-medium text-foreground leading-tight">{c.sku || "Unknown product"}</span>
+              )}
 
-                <span className="font-mono text-[10px] text-muted-foreground uppercase font-bold tracking-widest mt-1.5 opacity-70">
-                  #{shortId}
-                </span>
-
-                {/* Copy ID button */}
+              <div className="mt-auto pt-3 flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 <button
+                  type="button"
                   onClick={(e) => copyCartonId(e, c.id)}
                   title="Copy carton ID"
-                  className="mt-2 flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest text-muted-foreground/50 hover:text-primary transition-colors duration-150 group/copy"
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap tabular-nums hover:text-foreground"
                 >
-                  {copiedId === c.id ? (
-                    <>
-                      <Check className="size-2.5 text-emerald-500" />
-                      <span className="text-emerald-500">Copied!</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="size-2.5" />
-                      <span>Copy ID</span>
-                    </>
-                  )}
+                  {`#${shortId}`}
+                  {copiedId === c.id ? <Check className="size-3 text-emerald-500" aria-label="Copied" /> : <Copy className="size-3" />}
                 </button>
-              </div>
-
-              {/* Weight & Pack Count Bar */}
-              <div className="mt-3 space-y-2">
                 {c.weightAmount !== undefined && c.weightAmount > 0 && (
-                  <div className="flex justify-between items-center text-[10px] font-bold text-muted-foreground uppercase bg-muted/50 px-2 py-1 rounded-md">
-                    <span className="flex items-center gap-1"><Scale className="size-3" /> Est. Weight</span>
-                    <span className="text-foreground">{c.weightAmount.toLocaleString()} {c.weightUnit}</span>
-                  </div>
+                  <span className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums" title="Estimated weight"><Scale className="size-3" />{weightLabel(c.weightAmount, c.weightUnit)}</span>
                 )}
-                <PackCountBar
-                  current={c.currentPacks}
-                  capacity={c.capacity}
-                  size="sm"
-                />
               </div>
             </div>
           );

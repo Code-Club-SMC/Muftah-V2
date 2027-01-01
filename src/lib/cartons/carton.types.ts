@@ -29,7 +29,8 @@ export type AdjustmentType =
   | "QC_HOLD_APPLIED"
   | "QC_HOLD_CLEARED"
   | "QC_HOLD_CONDEMNED"
-  | "UNSEALED";
+  | "UNSEALED"
+  | "LOOSE_BOXED";
 
 export type StockCountSessionStatus =
   | "OPEN"
@@ -122,6 +123,7 @@ export const ADJUSTMENT_TYPE_LABELS: Record<AdjustmentType, string> = {
   QC_HOLD_CLEARED: "QC Hold Cleared",
   QC_HOLD_CONDEMNED: "QC — Condemned",
   UNSEALED: "Unsealed",
+  LOOSE_BOXED: "Boxed from loose packs",
 };
 
 export const CARTON_STATUS_LABELS: Record<CartonStatus, string> = {

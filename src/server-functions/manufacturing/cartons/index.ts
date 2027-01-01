@@ -9,6 +9,7 @@ export { retireCartonFn } from "./retire-carton-fn";
 export { closeBatchFn } from "./close-batch-fn";
 export { reopenBatchFn } from "./reopen-batch-fn";
 export { addCartonsFn } from "./add-cartons-fn";
+export { boxLoosePacksFn, getLoosePacksOverviewFn } from "./box-loose-packs-fn";
 export { transferPacksFn } from "./transfer-packs-fn";
 export { dispatchCartonsFn } from "./dispatch-cartons-fn";
 export { processReturnFn } from "./process-return-fn";

@@ -159,7 +159,10 @@ export const getCartonsByRecipeFn = createServerFn()
     if (data.warehouseId) {
       conditions.push(eq(cartons.warehouseId, data.warehouseId));
     }
-    if (data.status && data.status !== "ALL") {
+    if (data.status === "IN_STOCK") {
+      // Cartons still on a floor: everything except dispatched, retired and emptied ones.
+      conditions.push(notInArray(cartons.status, ["DISPATCHED", "RETIRED", "ARCHIVED"]));
+    } else if (data.status && data.status !== "ALL") {
       conditions.push(eq(cartons.status, data.status));
     }
     if (data.sku) {
@@ -245,6 +248,9 @@ export const getRecipeKpisFn = createServerFn()
     const [result] = await db
       .select({
         totalCartons: sql<number>`count(*) filter (where status not in ('ARCHIVED', 'RETIRED'))::int`,
+        allCartons: sql<number>`count(*)::int`,
+        inStockCartons: sql<number>`count(*) filter (where status not in ('ARCHIVED', 'RETIRED', 'DISPATCHED'))::int`,
+        inStockPacks: sql<number>`coalesce(sum(current_packs) filter (where status not in ('ARCHIVED', 'RETIRED', 'DISPATCHED')), 0)::int`,
         completeCartons: sql<number>`count(*) filter (where status = 'COMPLETE')::int`,
         partialCartons: sql<number>`count(*) filter (where status = 'PARTIAL')::int`,
         sealedCartons: sql<number>`count(*) filter (where status = 'SEALED')::int`,
@@ -254,14 +260,16 @@ export const getRecipeKpisFn = createServerFn()
         totalPacks: sql<number>`coalesce(sum(current_packs) filter (where status not in ('ARCHIVED', 'RETIRED')), 0)::int`,
         totalCapacity: sql<number>`coalesce(sum(capacity) filter (where status not in ('ARCHIVED', 'RETIRED')), 0)::int`,
         fillRatePct: sql<number>`round(coalesce(sum(current_packs) filter (where status not in ('ARCHIVED', 'RETIRED')), 0)::numeric / nullif(sum(capacity) filter (where status not in ('ARCHIVED', 'RETIRED')), 0) * 100, 2)`,
-        containersPerCarton: recipes.containersPerCarton,
       })
       .from(cartons)
-      .leftJoin(recipes, eq(cartons.recipeId, recipes.id))
       .where(and(...conditions));
 
-    const capacity = Number(result?.containersPerCarton ?? 0);
+    const [recipe] = await db.select({ name: recipes.name, containersPerCarton: recipes.containersPerCarton }).from(recipes).where(eq(recipes.id, data.recipeId));
     return {
+      recipeName: recipe?.name ?? null,
+      allCartons: Number(result?.allCartons ?? 0),
+      inStockCartons: Number(result?.inStockCartons ?? 0),
+      inStockPacks: Number(result?.inStockPacks ?? 0),
       totalCartons: Number(result?.totalCartons ?? 0),
       completeCartons: Number(result?.completeCartons ?? 0),
       partialCartons: Number(result?.partialCartons ?? 0),
@@ -272,7 +280,7 @@ export const getRecipeKpisFn = createServerFn()
       totalPacks: Number(result?.totalPacks ?? 0),
       totalCapacity: Number(result?.totalCapacity ?? 0),
       fillRatePct: Number(result?.fillRatePct ?? 0),
-      containersPerCarton: capacity,
+      containersPerCarton: Number(recipe?.containersPerCarton ?? 0),
     };
   });
 
